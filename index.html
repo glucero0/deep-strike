@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>F-15 DEEP STRIKE // TACTICAL FLIGHT COMBAT SIMULATOR</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <!-- 3D WebGL Viewport -->
+      <div id="viewport-container"></div>
+
+      <!-- 2D Crisp Phosphor HUD & Cockpit Canvas -->
+      <canvas id="hud-canvas"></canvas>
+
+      <!-- Pre-Mission Command / Briefing Screen -->
+      <div id="menu-screen" class="screen-overlay"></div>
+
+      <!-- Debriefing / Game Over Screen -->
+      <div id="debrief-screen" class="screen-overlay hidden"></div>
+
+      <!-- In-Flight Help / Pause Control Reference Overlay -->
+      <div id="help-overlay" class="modal-overlay hidden"></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

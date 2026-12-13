@@ -1,0 +1,21 @@
+{
+  "name": "deep-strike",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Retro 3D low-poly flight combat simulator inspired by MicroProse's F-15 Strike Eagle series (WIP).",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.170.0",
+    "typescript": "^5.6.3",
+    "vite": "^6.0.0"
+  }
+}

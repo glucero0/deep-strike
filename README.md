@@ -1,0 +1,107 @@
+# F-15E Deep Strike
+
+> **Status: Work in Progress (WIP)** — Active development prototype. Features, flight tuning, scenarios, and UI are subject to change.
+
+**F-15E Deep Strike** is a retro 3D browser-based flight combat simulator featuring crisp flat-shaded low-poly 3D graphics, a green-phosphor Heads-Up Display (HUD), tactical Multi-Function Displays (MFDs), and procedural Web Audio cockpit sound effects.
+
+### Homage
+This project is an independent fan homage to **MicroProse's classic *F-15 Strike Eagle* series** (*F-15 Strike Eagle*, *F-15 Strike Eagle II*, and *F-15 Strike Eagle III*) from the late 1980s and early 1990s VGA flight simulator era. It is not affiliated with, endorsed by, or associated with MicroProse.
+
+---
+
+## Overview
+
+- **3 Theater Scenarios:** *Desert Strike (Operation Sand Viper)*, *Coastal Interdiction (Operation Sea Talon)*, and *Mountain Radar Raid (Operation Iron Gorge)*.
+- **3 Difficulty Levels:** *Rookie*, *Veteran*, and *Ace* (featuring overlapping SAM networks, scrambling interceptors, terrain-masking radar line-of-sight, and high-G missile evasion).
+- **Pre-Mission Tactical Command:** Customize weapon quantities within a 16-point hardpoint limit and review waypoints and threat rings on an elevation-shaded tactical briefing map.
+- **7 Cycleable Weapon Systems:**
+  1. `20mm M61A1 Vulcan Cannon` (with lead-computing optical sight)
+  2. `AIM-9M Sidewinder` — Short-range IR heat-seeking air-to-air missile
+  3. `AIM-120A AMRAAM` — Beyond-visual-range radar-guided air-to-air missile
+  4. `AGM-65D Maverick` — Short-range electro-optical air-to-ground missile
+  5. `AGM-84E SLAM` — Long-range stand-off strike missile
+  6. `Mk-82 500lb Unguided Bomb` — Aimed via a physics-computed **CCIP** (Continuously Computed Impact Point) HUD fall-line and pipper
+  7. `GBU-12 Paveway II` — Laser/GPS smart glide bomb dropped inside a HUD release window
+- **Full Sortie Loop:** Take off from the home runway, navigate waypoints to destroy both Primary Targets (plus optional Secondary Targets and defenses), evade or defeat enemy threats using Chaff, Flares, and terrain masking, and fly an ILS-guided landing back onto the home runway for sortie debriefing.
+
+---
+
+## How to Run
+
+### Prerequisites
+- [Node.js](https://nodejs.org/) (v18+ recommended) and `npm`
+
+### Install & Start Development Server
+```bash
+npm install
+npm run dev
+```
+Open the local URL printed in the terminal (typically `http://localhost:5173/`) in a modern desktop browser with WebGL and Web Audio support.
+
+### Production Build & Preview
+```bash
+npm run build
+npm run preview
+```
+
+---
+
+## Flight & Combat Controls
+
+Press **`H`** or **`Esc`** at any time during flight to pause and view the on-screen Control Reference, invert the pitch axis, toggle the Virtual Mouse Flight Stick, or mute audio.
+
+### Flight & Navigation
+| Action | Keys / Input |
+| :--- | :--- |
+| **Throttle Up / Afterburner (>85%)** | `W` / `Shift` / `+` |
+| **Throttle Down / Idle** | `S` / `Ctrl` / `-` |
+| **Pitch Nose Up / Nose Down** | `Down Arrow` / `Up Arrow` *(toggleable to Arcade mode in menu or `H`)* |
+| **Roll Left / Roll Right** | `Left Arrow` / `Right Arrow` |
+| **Rudder Yaw / Runway Steering** | `A` / `D` |
+| **Airbrake & Runway Wheel Brakes** | `B` (Hold) |
+| **Landing Gear Up / Down** | `G` |
+| **Cycle Navigation Waypoint (`WP1` / `WP2` / `RTB`)** | `N` |
+| **Toggle Virtual Mouse Flight Stick** | `M` |
+
+### Weapons, Sensors & Countermeasures
+| Action | Keys / Input |
+| :--- | :--- |
+| **Fire Selected Weapon / Drop Bomb** | `Space` / `Enter` *(or Left-Click when Mouse Stick is active)* |
+| **Cycle Weapon** | `C` *(or Right-Click when Mouse Stick is active)* |
+| **Direct Select Weapon (1–7)** | `1` Vulcan, `2` AIM-9, `3` AIM-120, `4` AGM-65, `5` AGM-84, `6` Mk-82, `7` GBU-12 |
+| **Designate / Lock Target Near Nose** | `T` |
+| **Cycle Next Air / Ground Target** | `Tab` / `Y` |
+| **Deploy Chaff (Radar Defeat)** | `E` |
+| **Deploy Flare (IR Heat Defeat)** | `F` |
+| **Deploy Salvo (Chaff + Flare)** | `Q` |
+
+### Views & System
+| Action | Keys / Input |
+| :--- | :--- |
+| **Cycle Camera View** | `V` |
+| **Direct Camera Views** | `8` or `F1` Cockpit HUD / `9` or `F2` External Chase / `0` or `F3` Target Padlock |
+| **Control Reference & Tactical Pause** | `H` / `Esc` |
+
+*Standard USB/Bluetooth gamepads are also supported automatically via the browser Gamepad API.*
+
+---
+
+## Quick Pilot Tips
+1. **Takeoff:** Hold `W` to engage full afterburner on the runway. Once airspeed passes **145 KTS**, pull back (`Down Arrow`) to rotate into a climb, then press `G` to retract landing gear.
+2. **Terrain Masking:** Flying below the scenario's radar floor (~550–650 ft AGL, indicated by `[MASKED]` on the HUD) or behind mountain ridges breaks enemy SAM radar line-of-sight.
+3. **Landing & Mission Completion:** After destroying both Primary Targets (`PRI-1` and `PRI-2`), follow `WP0 RTB` back to base, align with the cyan **ILS approach gates**, drop landing gear (`G`), slow to **150–195 KTS**, touch down smoothly on the runway, and hold `B` + `S` until stopped to trigger the Debriefing screen. (Landing mid-mission before completing objectives rearms and repairs your aircraft.)
+
+---
+
+## Disclaimer ("AS IS")
+
+THIS SOFTWARE IS WORK-IN-PROGRESS EXPERIMENTAL CODE PROVIDED **"AS IS"**, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT.
+
+**USE AT YOUR OWN RISK.** IN NO EVENT SHALL THE AUTHORS OR CONTRIBUTORS BE LIABLE FOR ANY CLAIM, DAMAGES, DATA LOSS, HARDWARE/SOFTWARE ISSUES, OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE, ARISING FROM, OUT OF, OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+---
+
+## License
+
+Released under the [MIT License](./LICENSE).
+
