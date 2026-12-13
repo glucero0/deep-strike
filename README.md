@@ -1,4 +1,4 @@
-# Deep Strike
+# Deep Strike Flight Combat Simulator
 
 > **Status: Work in Progress (WIP)** — Active development prototype. Features, flight tuning, scenarios, and UI are subject to change.
 
