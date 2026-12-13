@@ -1,8 +1,8 @@
-# F-15E Deep Strike
+# Deep Strike
 
 > **Status: Work in Progress (WIP)** — Active development prototype. Features, flight tuning, scenarios, and UI are subject to change.
 
-**F-15E Deep Strike** is a retro 3D browser-based flight combat simulator featuring crisp flat-shaded low-poly 3D graphics, a green-phosphor Heads-Up Display (HUD), tactical Multi-Function Displays (MFDs), and procedural Web Audio cockpit sound effects.
+**Deep Strike** is a retro 3D browser-based flight combat simulator featuring crisp flat-shaded low-poly 3D graphics, a green-phosphor Heads-Up Display (HUD), tactical Multi-Function Displays (MFDs), and procedural Web Audio cockpit sound effects.
 
 ### Homage
 This project is an independent fan homage to **MicroProse's classic *F-15 Strike Eagle* series** (*F-15 Strike Eagle*, *F-15 Strike Eagle II*, and *F-15 Strike Eagle III*) from the late 1980s and early 1990s VGA flight simulator era. It is not affiliated with, endorsed by, or associated with MicroProse.
