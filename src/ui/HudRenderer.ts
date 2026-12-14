@@ -612,9 +612,14 @@ export class HudRenderer {
     } else if (sim.pullUpWarning && blink) {
       ctx.fillStyle = HUD_RED;
       ctx.fillText('!! PULL UP !!', cx, cy - 48);
-    } else if (sim.isStalling && !sim.onGround && blink) {
+    } else if (sim.isStalling && !sim.onGround) {
+      if (blink) {
+        ctx.fillStyle = HUD_RED;
+        ctx.fillText('** STALL // PITCH DOWN **', cx, cy - 52);
+      }
+      ctx.font = 'bold 11px "Courier New", monospace';
       ctx.fillStyle = HUD_AMBER;
-      ctx.fillText('** STALL WARNING **', cx, cy - 48);
+      ctx.fillText('UNLOAD AOA & DIVE FOR AIRSPEED', cx, cy - 35);
     }
     ctx.textAlign = 'left';
 
@@ -740,6 +745,28 @@ export class HudRenderer {
     const startKt = Math.max(0, Math.floor((kts - 120) / 20) * 20);
     const endKt = Math.ceil((kts + 120) / 20) * 20;
 
+    // Dynamic critical stall speed band on airspeed tape (rises during steep climbs)
+    if (!sim.onGround) {
+      const stallY = cy - (sim.criticalStallKnots - kts) * pxPerKt;
+      const tapeTop = cy - colH / 2 + 2;
+      const tapeBot = cy + colH / 2 - 2;
+      if (stallY < tapeBot) {
+        const bandTop = Math.max(tapeTop, stallY);
+        ctx.fillStyle = sim.isStalling ? 'rgba(255, 68, 51, 0.26)' : 'rgba(255, 204, 51, 0.14)';
+        ctx.fillRect(x0 + 1, bandTop, colW - 2, tapeBot - bandTop);
+        if (stallY >= tapeTop) {
+          ctx.strokeStyle = sim.isStalling ? HUD_RED : HUD_AMBER;
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.moveTo(x0 + 2, stallY);
+          ctx.lineTo(rightEdgeX - 1, stallY);
+          ctx.stroke();
+        }
+      }
+    }
+
+    ctx.strokeStyle = HUD_GREEN;
+    ctx.lineWidth = 1.2;
     ctx.font = 'bold 10px "Courier New", monospace';
     ctx.fillStyle = HUD_GREEN_DIM;
     for (let v = startKt; v <= endKt; v += 20) {
@@ -755,12 +782,14 @@ export class HudRenderer {
     ctx.restore();
 
     // Digital Airspeed Box
+    const nearStall = !sim.onGround && kts < sim.criticalStallKnots + 15;
+    const spdColor = !sim.onGround && sim.isStalling ? HUD_RED : nearStall ? HUD_AMBER : HUD_GREEN;
     ctx.fillStyle = '#061c0d';
-    ctx.strokeStyle = HUD_GREEN;
+    ctx.strokeStyle = spdColor;
     ctx.lineWidth = 1.8;
     ctx.fillRect(x0 - 6, cy - 12, colW + 4, 24);
     ctx.strokeRect(x0 - 6, cy - 12, colW + 4, 24);
-    ctx.fillStyle = HUD_GREEN;
+    ctx.fillStyle = spdColor;
     ctx.font = 'bold 14px "Courier New", monospace';
     ctx.fillText(`${Math.round(kts)}`, x0 + 2, cy + 5);
     ctx.font = 'bold 9px "Courier New", monospace';
@@ -776,15 +805,28 @@ export class HudRenderer {
     ctx.fillStyle = HUD_GREEN;
     ctx.fillText(`M ${mach}`, x0, yBase);
     ctx.fillText(`G ${sim.gLoad.toFixed(1)}`, x0, yBase + 15);
-    ctx.fillText(`AOA ${sim.aoaDeg.toFixed(0)}°`, x0, yBase + 30);
 
-    // Throttle & Afterburner Bar
+    const highAoaWarn = sim.aoaDeg > (sim.gearDown ? 13.5 : 12.0);
+    ctx.fillStyle = !sim.onGround && sim.isStalling ? HUD_RED : highAoaWarn ? HUD_AMBER : HUD_GREEN;
+    const aoaText =
+      Math.abs(sim.aoaDeg) < 9.95 ? sim.aoaDeg.toFixed(1) : sim.aoaDeg.toFixed(0);
+    ctx.fillText(`AOA ${aoaText}°`, x0, yBase + 30);
+
+    // Throttle & Spooled Engine Power / Afterburner Bar
     const thrPct = Math.round(sim.throttle * 100);
     ctx.fillStyle = sim.afterburner ? HUD_AMBER : HUD_GREEN;
     ctx.fillText(sim.afterburner ? `THR AB!` : `THR ${thrPct}%`, x0, yBase + 46);
     ctx.strokeStyle = HUD_GREEN;
     ctx.strokeRect(x0, yBase + 53, colW, 8);
-    ctx.fillRect(x0 + 1, yBase + 54, (colW - 2) * sim.throttle, 6);
+    ctx.fillRect(x0 + 1, yBase + 54, (colW - 2) * sim.enginePower, 6);
+    // Commanded throttle caret
+    const cmdX = x0 + 1 + (colW - 2) * sim.throttle;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(cmdX, yBase + 52);
+    ctx.lineTo(cmdX, yBase + 62);
+    ctx.stroke();
 
     // Landing Gear & Speedbrake indicators
     ctx.fillStyle = sim.gearDown ? HUD_CYAN : HUD_GREEN_DIM;

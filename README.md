@@ -23,6 +23,17 @@ This project is an independent fan homage to **MicroProse's classic *F-15 Strike
   6. `Mk-82 500lb Unguided Bomb` — Aimed via a physics-computed **CCIP** (Continuously Computed Impact Point) HUD fall-line and pipper
   7. `GBU-12 Paveway II` — Laser/GPS smart glide bomb dropped inside a HUD release window
 - **Full Sortie Loop:** Take off from the home runway, navigate waypoints to destroy both Primary Targets (plus optional Secondary Targets and defenses), evade or defeat enemy threats using Chaff, Flares, and terrain masking, and fly an ILS-guided landing back onto the home runway for sortie debriefing.
+- **Aerodynamic & Energy-Management Flight Physics:** Updated 3D flight dynamics tie lift and drag directly to airspeed (dynamic pressure) and true Angle of Attack (AOA), factor in live airframe and ordnance mass plus turbofan spool lag, enforce an aerodynamic stall state when airspeed drops below a critical threshold during steep climbs or excessive AOA pulls, and require managing energy by trading altitude for speed.
+
+---
+
+## Flight Physics & Energy Model
+
+The aircraft uses a 3D aerodynamic force and rotational-inertia flight model designed to give the loaded F-15E Strike Eagle realistic weight and energy behavior:
+
+- **Airspeed & Angle-of-Attack Lift and Drag:** Wing lift and total drag scale directly with altitude-adjusted dynamic pressure and true Angle of Attack (`AOA`). High-G turns and steep pull-ups generate heavy lift-induced and high-alpha pressure drag that rapidly bleeds airspeed, while expending external bombs and missiles reduces both aircraft mass and parasitic store drag.
+- **Enforced Stall State & Steep-Climb Threshold:** The critical stall threshold increases dynamically with payload weight, altitude, and climb steepness (displayed as a warning band on the HUD airspeed tape). Dropping below critical speed during a steep climb or pulling beyond critical AOA latches an enforced stall state: wing lift degrades, separated-flow drag spikes, aerodynamic buffet/wing-rock engages, aft-stick elevator authority drops, and the nose pitches down toward the horizon.
+- **Energy Management & Recovery:** Recovering from a stall—or sustaining high-G defensive maneuvers—demands active throttle and pitch discipline: unload AOA, lower the nose to trade altitude (potential energy) for airspeed (kinetic energy), and anticipate twin-turbofan spool response.
 
 ---
 
@@ -87,9 +98,10 @@ Press **`H`** or **`Esc`** at any time during flight to pause and view the on-sc
 ---
 
 ## Quick Pilot Tips
-1. **Takeoff:** Hold `W` to engage full afterburner on the runway. Once airspeed passes **145 KTS**, pull back (`Down Arrow`) to rotate into a climb, then press `G` to retract landing gear.
-2. **Terrain Masking:** Flying below the scenario's radar floor (~550–650 ft AGL, indicated by `[MASKED]` on the HUD) or behind mountain ridges breaks enemy SAM radar line-of-sight.
-3. **Landing & Mission Completion:** After destroying both Primary Targets (`PRI-1` and `PRI-2`), follow `WP0 RTB` back to base, align with the cyan **ILS approach gates**, drop landing gear (`G`), slow to **150–195 KTS**, touch down smoothly on the runway, and hold `B` + `S` until stopped to trigger the Debriefing screen. (Landing mid-mission before completing objectives rearms and repairs your aircraft.)
+1. **Takeoff:** Hold `W` to engage full afterburner on the runway. Once airspeed passes **145 KTS**, pull back (`Down Arrow`) to rotate into a shallow initial climb, press `G` to retract landing gear, and allow airspeed to build before pitching into steeper climbs.
+2. **Energy & Stall Management:** Watch the **AOA** readout and the dynamic stall band on the left HUD airspeed tape during steep climbs and hard break turns. If `** STALL // PITCH DOWN **` triggers, relax aft stick and lower the nose below the horizon to trade altitude for airspeed before pulling back out.
+3. **Terrain Masking:** Flying below the scenario's radar floor (~550–650 ft AGL, indicated by `[MASKED]` on the HUD) or behind mountain ridges breaks enemy SAM radar line-of-sight.
+4. **Landing & Mission Completion:** After destroying both Primary Targets (`PRI-1` and `PRI-2`), follow `WP0 RTB` back to base, align with the cyan **ILS approach gates**, drop landing gear (`G`), slow to **150–195 KTS**, touch down smoothly on the runway, and hold `B` + `S` until stopped to trigger the Debriefing screen. (Landing mid-mission before completing objectives rearms and repairs your aircraft.)
 
 ---
 
