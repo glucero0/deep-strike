@@ -88,7 +88,9 @@ export class FlightSimulation {
   public playerVel = new THREE.Vector3();
   public playerQuat = new THREE.Quaternion();
   public speedMs = 0;
+  public indicatedAirspeedMs = 0;
   public throttle = 0; // 0..1 (> 0.85 engages Afterburner)
+  public enginePower = 0; // 0..1 spooled turbofan output
   public afterburner = false;
   public gearDown = true;
   public airbrakeActive = false;
@@ -98,15 +100,22 @@ export class FlightSimulation {
   public gLoad = 1.0;
   public peakG = 1.0;
   public aoaDeg = 0;
+  public sideslipDeg = 0;
+  public criticalStallKnots = 135;
+  public stallSeverity = 0;
   public isStalling = false;
   public pullUpWarning = false;
   public isTerrainMasked = false;
   public verticalSpeedMs = 0;
 
-  // Smoothed stick axes
+  // Smoothed stick axes & rotational inertia rates (rad/s in body frame)
   private smoothPitch = 0;
   private smoothRoll = 0;
   private smoothYaw = 0;
+  private pitchRate = 0;
+  private rollRate = 0;
+  private yawRate = 0;
+  private stallBannerCooldown = 0;
 
   // Weapons & Avionics
   public ammo: LoadoutCounts;
@@ -312,10 +321,21 @@ export class FlightSimulation {
     this.playerQuat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), -hRad);
     this.playerVel.set(0, 0, 0);
     this.speedMs = 0;
+    this.indicatedAirspeedMs = 0;
     this.throttle = 0;
+    this.enginePower = 0;
+    this.afterburner = false;
     this.gearDown = true;
     this.onGround = true;
     this.hasTakenOff = false;
+    this.aoaDeg = 0;
+    this.sideslipDeg = 0;
+    this.stallSeverity = 0;
+    this.isStalling = false;
+    this.pitchRate = 0;
+    this.rollRate = 0;
+    this.yawRate = 0;
+    this.stallBannerCooldown = 0;
     this.playerRig.root.position.copy(this.playerPos);
     this.playerRig.root.quaternion.copy(this.playerQuat);
   }
@@ -800,6 +820,101 @@ export class FlightSimulation {
     }
   }
 
+  private computeAircraftMassAndStores(): { massKg: number; storesDrag: number } {
+    // Loaded F-15E Strike Eagle base combat weight (airframe + internal fuel + crew)
+    let massKg = 19800;
+    let storesDrag = 0;
+    for (const id of WEAPON_ORDER) {
+      const spec = WEAPON_SPECS[id];
+      const qty = this.ammo[id] || 0;
+      if (spec.hardpointCost > 0 && qty > 0) {
+        const pts = qty * spec.hardpointCost;
+        massKg += pts * 265;
+        storesDrag += pts * 0.00045;
+      } else if (id === 'VULCAN' && qty > 0) {
+        massKg += qty * 0.26;
+      }
+    }
+    return { massKg, storesDrag };
+  }
+
+  /**
+   * Evaluates aerodynamic lift (CL) and drag (CD) coefficients directly from
+   * Angle of Attack, sideslip, Mach number, configuration (gear/flaps/airbrake), and stall state.
+   */
+  private evaluateAerodynamics(
+    aoaDeg: number,
+    betaRad: number,
+    mach: number,
+    storesDrag: number,
+    stallSeverity: number
+  ): { cl: number; cd: number; critAoaDeg: number; zeroLiftAoaDeg: number } {
+    const zeroLiftAoaDeg = this.gearDown ? -3.6 : -1.2;
+    const critAoaDeg = this.gearDown ? 18.0 : 16.5;
+    const negCritAoaDeg = -13.0;
+
+    const posSpan = critAoaDeg - zeroLiftAoaDeg;
+    const clMax = 0.095 * posSpan * 0.82; // ~1.38 clean, ~1.68 gear/flaps down
+    const effAoa = aoaDeg - zeroLiftAoaDeg;
+
+    let cl = 0;
+    if (aoaDeg <= critAoaDeg && aoaDeg >= negCritAoaDeg) {
+      if (effAoa >= 0) {
+        const u = Math.min(1, effAoa / posSpan);
+        cl = 0.095 * effAoa * (1 - 0.18 * u * u);
+      } else {
+        const negSpan = Math.max(1, zeroLiftAoaDeg - negCritAoaDeg);
+        const u = Math.min(1, -effAoa / negSpan);
+        cl = 0.082 * effAoa * (1 - 0.2 * u * u);
+      }
+    } else if (aoaDeg > critAoaDeg) {
+      // Post-stall wing flow separation: sharp drop from peak CL into separated flat-plate regime
+      const excess = aoaDeg - critAoaDeg;
+      const attachedRemain = Math.max(0.28, Math.exp(-excess / 7.0));
+      const aoaRadClamped = (Math.min(85, Math.max(0, aoaDeg)) * Math.PI) / 180;
+      const flatPlate = 0.58 * Math.sin(2 * aoaRadClamped);
+      cl = clMax * attachedRemain * 0.65 + flatPlate * 0.35;
+    } else {
+      const excess = negCritAoaDeg - aoaDeg;
+      const negPeak = -0.082 * (zeroLiftAoaDeg - negCritAoaDeg) * 0.8;
+      cl = negPeak * Math.max(0.3, Math.exp(-excess / 7.0));
+    }
+
+    // Enforced stall flow detachment degrades lift until pilot unloads AOA & recovers airspeed
+    if (stallSeverity > 0) {
+      cl *= 1 - 0.52 * stallSeverity;
+    }
+
+    // Parasitic + Configuration + Wave + AOA-Induced + Post-Stall Pressure Drag
+    let cd = 0.052 + storesDrag;
+    if (this.gearDown) cd += 0.052;
+    if (this.airbrakeActive) cd += 0.115;
+
+    if (mach > 0.88) {
+      const dm = mach - 0.88;
+      cd += dm * dm * 0.28;
+    }
+
+    const aoaRad = (aoaDeg * Math.PI) / 180;
+    // Induced vortex drag (~CL^2 / (pi * AR * e)) + high-alpha pressure drag
+    cd += 0.22 * cl * cl + 0.68 * aoaRad * aoaRad;
+    cd += 0.38 * betaRad * betaRad;
+
+    if (aoaDeg > critAoaDeg) {
+      const overRad = ((Math.min(75, aoaDeg) - critAoaDeg) * Math.PI) / 180;
+      cd += 1.35 * Math.sin(overRad) * Math.sin(overRad) + 0.24 * Math.min(1, (aoaDeg - critAoaDeg) / 10);
+    } else if (aoaDeg < negCritAoaDeg) {
+      const underRad = ((negCritAoaDeg - Math.max(-75, aoaDeg)) * Math.PI) / 180;
+      cd += 1.15 * Math.sin(underRad) * Math.sin(underRad);
+    }
+
+    if (stallSeverity > 0) {
+      cd += 0.18 * stallSeverity;
+    }
+
+    return { cl, cd, critAoaDeg, zeroLiftAoaDeg };
+  }
+
   private updatePlayerFlightModel(
     dt: number,
     axes: {
@@ -810,15 +925,25 @@ export class FlightSimulation {
       airbrake: boolean;
     }
   ): void {
-    // Throttle & Afterburner
+    const SEA_LEVEL_RHO = 1.225;
+    const WING_AREA_M2 = 56.5;
+    const GRAVITY = 9.81;
+
+    if (this.stallBannerCooldown > 0) {
+      this.stallBannerCooldown = Math.max(0, this.stallBannerCooldown - dt);
+    }
+
+    // Throttle command & realistic twin-turbofan spool lag
     this.throttle = Math.max(0, Math.min(1, this.throttle + axes.throttleDelta * 0.58 * dt));
-    this.afterburner = this.throttle > 0.85;
+    const spoolRate = this.throttle > this.enginePower ? 2.1 : 2.9;
+    this.enginePower += (this.throttle - this.enginePower) * Math.min(1, spoolRate * dt);
+    this.afterburner = this.throttle > 0.85 && this.enginePower > 0.8;
     this.airbrakeActive = axes.airbrake;
 
-    // Smooth control surface deflection
-    const resp = 11.5 * dt;
+    // Smooth control surface deflection (weighty hydraulic actuator feel)
+    const resp = 8.5 * dt;
     this.smoothPitch += (axes.pitch - this.smoothPitch) * Math.min(1, resp);
-    this.smoothRoll += (axes.roll - this.smoothRoll) * Math.min(1, resp * 1.25);
+    this.smoothRoll += (axes.roll - this.smoothRoll) * Math.min(1, resp * 1.15);
     this.smoothYaw += (axes.yaw - this.smoothYaw) * Math.min(1, resp);
 
     // Visual control surfaces & rig parts
@@ -833,63 +958,116 @@ export class FlightSimulation {
     this.playerRig.rightElevon.rotation.x = -Math.PI / 2 + this.smoothPitch * 0.25 + this.smoothRoll * 0.15;
     this.playerRig.root.visible = this.cameraMode === 'CHASE';
 
-    const groundY = this.terrain.getHeightAt(this.playerPos.x, this.playerPos.z);
+    // Mass, stores drag, atmosphere & engine thrust
+    const { massKg, storesDrag } = this.computeAircraftMassAndStores();
+    const weightN = massKg * GRAVITY;
+    const inertiaScale = 22000 / massKg;
+
+    const rhoRatio = Math.max(0.28, Math.exp(-Math.max(0, this.playerPos.y) / 9200));
+    const airDensity = SEA_LEVEL_RHO * rhoRatio;
+    const sqrtRho = Math.sqrt(rhoRatio);
+
+    const dryFrac = Math.min(1, this.enginePower / 0.85);
+    const abFrac = this.afterburner ? Math.max(0, (this.enginePower - 0.85) / 0.15) : 0;
+    const thrustAltitudeFactor = Math.pow(rhoRatio, 0.82);
+    const thrustN = (dryFrac * 155000 + abFrac * 68000) * thrustAltitudeFactor;
 
     if (this.onGround) {
-      // Ground roll physics
-      const maxMilAccel = 46;
-      const abAccel = this.afterburner ? 34 : 0;
-      const thrustAccel = this.throttle * maxMilAccel + abAccel;
-      const rollingDrag = 2.4 + this.speedMs * 0.06 + (this.airbrakeActive ? 34 : 0);
+      // ================= HEAVY RUNWAY GROUND ROLL PHYSICS =================
+      this.pitchRate = 0;
+      this.rollRate = 0;
+      this.yawRate = 0;
+      this.isStalling = false;
+      this.stallSeverity = 0;
+      this.sideslipDeg = 0;
+      this.pullUpWarning = false;
 
-      this.speedMs = Math.max(0, this.speedMs + (thrustAccel - rollingDrag) * dt);
-
-      // Nosewheel steering on runway
+      // Nosewheel steering on runway (effective at taxi/roll speeds, tapers at high speed)
       const steerInput = this.smoothYaw + this.smoothRoll * 0.45;
-      const steerRate = steerInput * Math.min(1, this.speedMs / 18) * 0.85;
+      const steerAuthority = Math.min(1, this.speedMs / 16) * Math.max(0.35, 1 - this.speedMs / 140);
+      const steerRate = steerInput * steerAuthority * 0.82;
       const yawQ = new THREE.Quaternion().setFromAxisAngle(
         new THREE.Vector3(0, 1, 0),
         -steerRate * dt
       );
       this.playerQuat.premultiply(yawQ).normalize();
 
-      // Rotation & Liftoff above 138 knots (~71 m/s)
+      // Stabilator nosewheel rotation above ~122 kts (63 m/s), capped at 12.5 deg main-gear attitude
       const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(this.playerQuat);
-      if (this.speedMs > 68 && this.smoothPitch > 0.2) {
-        const pitchUpQ = new THREE.Quaternion().setFromAxisAngle(
-          new THREE.Vector3(1, 0, 0),
-          this.smoothPitch * 0.95 * dt
-        );
-        this.playerQuat.multiply(pitchUpQ).normalize();
+      const flatFwd = new THREE.Vector3(forward.x, 0, forward.z).normalize();
+      const curPitchRad = Math.asin(Math.max(-1, Math.min(1, forward.y)));
+
+      if (this.speedMs > 62 && this.smoothPitch > 0.1) {
+        const rotAuthority = Math.min(1, (this.speedMs - 62) / 18);
+        const maxGroundPitchRad = (12.5 * Math.PI) / 180;
+        const desiredDelta =
+          curPitchRad < maxGroundPitchRad
+            ? this.smoothPitch * 0.78 * rotAuthority * dt
+            : 0;
+        if (desiredDelta > 0) {
+          const pitchUpQ = new THREE.Quaternion().setFromAxisAngle(
+            new THREE.Vector3(1, 0, 0),
+            desiredDelta
+          );
+          this.playerQuat.multiply(pitchUpQ).normalize();
+        }
       } else {
-        // Keep level on wheels
-        const flatFwd = new THREE.Vector3(forward.x, 0, forward.z).normalize();
+        // Settle nosewheel smoothly back onto runway tarmac
         const targetQ = new THREE.Quaternion().setFromUnitVectors(
           new THREE.Vector3(0, 0, -1),
           flatFwd
         );
-        this.playerQuat.slerp(targetQ, Math.min(1, 6 * dt));
+        this.playerQuat.slerp(targetQ, Math.min(1, 5.5 * dt));
       }
 
       const newFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.playerQuat);
-      this.playerVel.copy(newFwd).multiplyScalar(this.speedMs);
+      const newFlatFwd = new THREE.Vector3(newFwd.x, 0, newFwd.z).normalize();
+      const runwayPitchDeg = Math.max(
+        0,
+        Math.asin(Math.max(-1, Math.min(1, newFwd.y))) * (180 / Math.PI)
+      );
+
+      // True dynamic pressure, wing lift & aerodynamic drag on the runway
+      this.indicatedAirspeedMs = this.speedMs * sqrtRho;
+      const q = 0.5 * airDensity * this.speedMs * this.speedMs;
+      const mach = this.speedMs / 340.3;
+      const aero = this.evaluateAerodynamics(runwayPitchDeg, 0, mach, storesDrag, 0);
+      const liftN = q * WING_AREA_M2 * aero.cl;
+      const aeroDragN = q * WING_AREA_M2 * aero.cd;
+
+      // Rolling tire resistance decreases as wings unload weight; wheel brakes engage with [B]
+      const weightOnWheelsN = Math.max(0, weightN - liftN);
+      const brakeFrictionCoeff = this.airbrakeActive ? 0.44 : 0;
+      const wheelDragN =
+        weightOnWheelsN * (0.022 + brakeFrictionCoeff) + (this.airbrakeActive ? 26000 : 0);
+
+      const netForceN = thrustN * Math.cos((runwayPitchDeg * Math.PI) / 180) - aeroDragN - wheelDragN;
+      this.speedMs = Math.max(0, this.speedMs + (netForceN / massKg) * dt);
+      this.indicatedAirspeedMs = this.speedMs * sqrtRho;
+
+      const baseCritEasMs = (this.gearDown ? 63.5 : 68.5) * Math.sqrt(massKg / 22500);
+      this.criticalStallKnots = (baseCritEasMs / sqrtRho) * MPS_TO_KNOTS;
+
+      // Ground velocity runs horizontally along the runway surface so AOA is preserved seamlessly at liftoff!
+      this.playerVel.copy(newFlatFwd).multiplyScalar(this.speedMs);
       this.playerPos.addScaledVector(this.playerVel, dt);
 
       const newGroundY = this.terrain.getHeightAt(this.playerPos.x, this.playerPos.z);
       this.playerPos.y = newGroundY + 2.75;
       this.verticalSpeedMs = 0;
       this.gLoad = 1.0;
-      this.aoaDeg = Math.max(0, Math.asin(Math.max(-1, Math.min(1, newFwd.y))) * (180 / Math.PI));
-      this.isStalling = false;
-      this.pullUpWarning = false;
+      this.aoaDeg = runwayPitchDeg;
 
-      // Liftoff condition: nose pitched up & speed >= 73 m/s (~142 kts)
-      if (this.speedMs >= 73 && newFwd.y > 0.085) {
+      // Liftoff condition: true aerodynamic wing lift + vertical thrust exceeds aircraft weight!
+      const verticalLiftTotalN = liftN + thrustN * Math.max(0, newFwd.y);
+      if (verticalLiftTotalN > weightN * 1.015 && (newFwd.y > 0.055 || this.speedMs > 92)) {
         this.onGround = false;
-        this.playerPos.y += 0.8;
+        this.playerPos.y += 0.35;
+        this.playerVel.y = Math.max(0.8, ((verticalLiftTotalN - weightN) / massKg) * 0.25);
+        this.speedMs = this.playerVel.length();
         if (!this.hasTakenOff) {
           this.hasTakenOff = true;
-          this.setBanner('AIRBORNE // RETRACT LANDING GEAR [G] - PROCEED TO WP1', 4.5);
+          this.setBanner('AIRBORNE // RETRACT GEAR [G] & BUILD AIRSPEED BEFORE CLIMBING', 4.8);
         }
       }
 
@@ -919,114 +1097,287 @@ export class FlightSimulation {
       return;
     }
 
-    // ================= AIRBORNE FLIGHT DYNAMICS =================
-    const knots = this.speedMs * MPS_TO_KNOTS;
-    const stallKnots = this.gearDown ? 124 : 134;
-    this.isStalling = knots < stallKnots;
+    // ================= AIRBORNE AERODYNAMIC & ENERGY FLIGHT MODEL =================
+    const preNoseFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.playerQuat);
+    const preRightVec = new THREE.Vector3(1, 0, 0).applyQuaternion(this.playerQuat);
+    const preUpVec = new THREE.Vector3(0, 1, 0).applyQuaternion(this.playerQuat);
 
-    // Control authority scales smoothly with airspeed
-    const authority = Math.max(0.28, Math.min(1.12, (this.speedMs - 45) / 145));
-    const maxPitchRate = 1.28 * authority; // ~73 deg/s
-    const maxRollRate = 2.55 * authority;  // ~146 deg/s
-    const maxYawRate = 0.58 * authority;
+    const curSpeed = this.playerVel.length();
+    const velDir =
+      curSpeed > 0.5 ? this.playerVel.clone().divideScalar(curSpeed) : preNoseFwd.clone();
 
-    const dPitch = this.smoothPitch * maxPitchRate * dt;
-    const dRoll = -this.smoothRoll * maxRollRate * dt;
-    const dYaw = -this.smoothYaw * maxYawRate * dt;
+    // True Angle of Attack (alpha) & Sideslip (beta) from body axes vs 3D velocity vector
+    const vFwd = this.playerVel.dot(preNoseFwd);
+    const vUp = this.playerVel.dot(preUpVec);
+    const vRight = this.playerVel.dot(preRightVec);
 
+    const preAoaRad = Math.atan2(-vUp, Math.max(8, vFwd));
+    const preAoaDeg = (preAoaRad * 180) / Math.PI;
+    const preBetaRad = Math.asin(Math.max(-1, Math.min(1, vRight / Math.max(12, curSpeed))));
+
+    const preQ = 0.5 * airDensity * curSpeed * curSpeed;
+    this.indicatedAirspeedMs = curSpeed * sqrtRho;
+
+    // Critical stall threshold scales with weight, altitude density, and steep climb angle!
+    const critAoaDeg = this.gearDown ? 18.0 : 16.5;
+    const negCritAoaDeg = -13.0;
+    const zeroLiftAoaDeg = this.gearDown ? -3.6 : -1.2;
+
+    const baseCritEasMs = (this.gearDown ? 63.5 : 68.5) * Math.sqrt(massKg / 22500);
+    const climbFactor = Math.max(0, Math.max(preNoseFwd.y, velDir.y));
+    const steepClimbPenaltyMs = Math.max(0, climbFactor - 0.34) * 26.5;
+    const critTasMs = (baseCritEasMs + steepClimbPenaltyMs) / sqrtRho;
+    this.criticalStallKnots = critTasMs * MPS_TO_KNOTS;
+
+    // Stall state enforcement with realistic aerodynamic hysteresis (must unload AOA & regain speed to recover)
+    if (!this.isStalling) {
+      const belowCritSpeed = curSpeed < critTasMs;
+      const overCritAoa = preAoaDeg > critAoaDeg || preAoaDeg < negCritAoaDeg;
+      if (belowCritSpeed || overCritAoa) {
+        this.isStalling = true;
+        if (this.stallBannerCooldown <= 0) {
+          this.setBanner(
+            climbFactor > 0.45 && belowCritSpeed
+              ? 'STALL! CRITICAL SPEED IN STEEP CLIMB // PITCH DOWN TO RECOVER AIRSPEED'
+              : 'AERODYNAMIC STALL! // UNLOAD PITCH & DIVE TO REGAIN ENERGY',
+            3.4
+          );
+          this.stallBannerCooldown = 6.5;
+        }
+      }
+    } else {
+      const recoverTasMs = (baseCritEasMs + steepClimbPenaltyMs * 0.55 + 6.5) / sqrtRho;
+      const speedRecovered = curSpeed >= recoverTasMs;
+      const aoaUnloaded = preAoaDeg <= critAoaDeg - 3.8 && preAoaDeg >= negCritAoaDeg + 3.0;
+      const pitchManageOk = preNoseFwd.y < 0.48 || curSpeed >= recoverTasMs + 16;
+      if (speedRecovered && aoaUnloaded && pitchManageOk) {
+        this.isStalling = false;
+      }
+    }
+
+    if (this.isStalling) {
+      const speedDeficit = Math.max(0, (critTasMs - curSpeed) / 20);
+      const aoaExcess = Math.max(0, (preAoaDeg - (critAoaDeg - 2.5)) / 8.5);
+      const targetSev = Math.min(1.0, 0.48 + Math.max(speedDeficit, aoaExcess) * 0.65);
+      this.stallSeverity += (targetSev - this.stallSeverity) * Math.min(1, 7.5 * dt);
+    } else {
+      this.stallSeverity = Math.max(0, this.stallSeverity - 3.2 * dt);
+    }
+
+    // Dynamic-pressure control authority & heavy airframe rotational inertia
+    const qControl = Math.max(0.18, Math.min(1.12, Math.sqrt(preQ / 11000)));
+    const highSpeedStiff = Math.max(0.7, 1 - Math.max(0, this.indicatedAirspeedMs - 225) / 420);
+
+    // Pre-compute current aerodynamic lift & flight-path rotation rate in the pitch plane (omega_path)
+    const preMach = curSpeed / 340.3;
+    const preAero = this.evaluateAerodynamics(
+      preAoaDeg,
+      preBetaRad,
+      preMach,
+      storesDrag,
+      this.stallSeverity
+    );
+    const preLiftN = preQ * WING_AREA_M2 * preAero.cl;
+    const preLiftDir = new THREE.Vector3().crossVectors(preRightVec, velDir);
+    if (preLiftDir.lengthSq() > 0.0001) {
+      preLiftDir.normalize();
+    } else {
+      preLiftDir.copy(preUpVec);
+    }
+
+    // Angular rate at which the 3D velocity vector is curving in the aircraft's pitch plane
+    const normalNetForceN =
+      preLiftN + thrustN * Math.sin(preAoaRad) - weightN * preLiftDir.y;
+    const omegaPathRad = normalNetForceN / (massKg * Math.max(40, curSpeed));
+
+    // 1. Short-Period Pitch Dynamics:
+    // Stick commands target Angle of Attack within CAS G-limit (or overshoots into stall if pulled hard at low speed)
+    const maxPosGAlphaDeg = Math.min(
+      critAoaDeg + 5.5,
+      zeroLiftAoaDeg + (8.8 * weightN) / Math.max(1, preQ * WING_AREA_M2 * 0.088)
+    );
+    const maxNegGAlphaDeg = Math.max(
+      negCritAoaDeg - 3.5,
+      zeroLiftAoaDeg - (2.8 * weightN) / Math.max(1, preQ * WING_AREA_M2 * 0.08)
+    );
+
+    // 1G trim AOA for hands-off stability
+    const normalGravShare = Math.max(0.15, Math.min(1.0, preUpVec.y));
+    const reqClTrim = (weightN * normalGravShare) / Math.max(85000, preQ * WING_AREA_M2);
+    const trimAoaDeg = Math.max(
+      -1.0,
+      Math.min(critAoaDeg - 2.6, zeroLiftAoaDeg + reqClTrim / 0.092)
+    );
+
+    let aoaCmdDeg = trimAoaDeg;
+    if (this.smoothPitch >= 0) {
+      // Below ~165 kts EAS, dynamic pressure / CAS alpha-limiting weakens so aggressive full aft stick can exceed critAoaDeg
+      const lowSpeedOverAlpha =
+        Math.max(0, 1 - Math.max(0, this.indicatedAirspeedMs - 66) / 22) * 5.2;
+      const posAoaLimit = Math.min(critAoaDeg - 1.3 + lowSpeedOverAlpha, maxPosGAlphaDeg);
+      aoaCmdDeg = trimAoaDeg + this.smoothPitch * Math.max(1.5, posAoaLimit - trimAoaDeg);
+    } else {
+      const negAoaLimit = Math.max(negCritAoaDeg + 1.8, maxNegGAlphaDeg);
+      aoaCmdDeg = trimAoaDeg + -this.smoothPitch * (negAoaLimit - trimAoaDeg);
+    }
+
+    if (this.isStalling) {
+      // Stalled horizontal stabilators cannot sustain high AOA; forward stick still commands negative AOA for recovery
+      aoaCmdDeg = Math.min(aoaCmdDeg, 5.0 * (1 - this.stallSeverity * 0.6));
+    }
+
+    const aoaErrorRad = ((aoaCmdDeg - preAoaDeg) * Math.PI) / 180;
+    const shortPeriodStiffness =
+      (this.isStalling && this.smoothPitch >= 0 ? 1.4 : 3.6) *
+      Math.max(0.32, qControl) *
+      inertiaScale;
+    const maxAoaRate = 1.05 * Math.max(0.35, qControl) * inertiaScale;
+    const desiredAoaRate = Math.max(
+      -maxAoaRate,
+      Math.min(maxAoaRate, aoaErrorRad * shortPeriodStiffness)
+    );
+    const pathFollowWeight = 1 - 0.65 * this.stallSeverity;
+
+    // Aerodynamic stall buffet & uncommanded wing-rock
+    const buffetPitch =
+      this.stallSeverity > 0.04
+        ? this.stallSeverity *
+          (Math.sin(this.flightTimeSec * 28.4) * 0.13 + Math.cos(this.flightTimeSec * 17.7) * 0.08)
+        : 0;
+    const buffetRoll =
+      this.stallSeverity > 0.04
+        ? this.stallSeverity *
+          (Math.sin(this.flightTimeSec * 19.3) * 0.26 + Math.sin(this.flightTimeSec * 6.9) * 0.22)
+        : 0;
+
+    const targetPitchRate = omegaPathRad * pathFollowWeight + desiredAoaRate + buffetPitch;
+    this.pitchRate += (targetPitchRate - this.pitchRate) * Math.min(1, 6.2 * inertiaScale * dt);
+
+    // 2. Roll rate: Heavy wing/store roll inertia + stall aileron degradation
+    const rollStallScale = 1 - 0.56 * this.stallSeverity;
+    const maxRollRate = 1.92 * qControl * highSpeedStiff * inertiaScale * rollStallScale;
+    const targetRollRate = -this.smoothRoll * maxRollRate + buffetRoll;
+    this.rollRate += (targetRollRate - this.rollRate) * Math.min(1, 5.6 * inertiaScale * dt);
+
+    // 3. Yaw rate: Rudder + twin-tail directional weathercocking + kinematic bank/stability-axis turn coordination
+    const rudderYaw = -this.smoothYaw * 0.48 * qControl * inertiaScale;
+    const weathercockYaw = -2.65 * Math.max(0.32, qControl) * preBetaRad;
+    const bankCoordYaw =
+      preUpVec.y > -0.25 && curSpeed > 45 ? (GRAVITY * preRightVec.y) / Math.max(65, curSpeed) : 0;
+    const stabilityRollYaw = -this.rollRate * Math.sin(Math.max(-0.35, Math.min(0.35, preAoaRad)));
+    const targetYawRate = rudderYaw + weathercockYaw + bankCoordYaw + stabilityRollYaw;
+    this.yawRate += (targetYawRate - this.yawRate) * Math.min(1, 7.2 * dt);
+
+    // Integrate body angular velocities onto aircraft orientation
     const qRot = new THREE.Quaternion().setFromEuler(
-      new THREE.Euler(dPitch, dYaw, dRoll, 'YXZ')
+      new THREE.Euler(this.pitchRate * dt, this.yawRate * dt, this.rollRate * dt, 'YXZ')
     );
     this.playerQuat.multiply(qRot).normalize();
 
-    // Coordinated bank-to-turn yaw in world Y
-    const rightVec = new THREE.Vector3(1, 0, 0).applyQuaternion(this.playerQuat);
-    const upVec = new THREE.Vector3(0, 1, 0).applyQuaternion(this.playerQuat);
-    const fwdVec = new THREE.Vector3(0, 0, -1).applyQuaternion(this.playerQuat);
-
-    // Bank angle signal: rightVec.y (-1..+1)
-    if (upVec.y > -0.2 && this.speedMs > 50) {
-      const bankTurnRate = (-rightVec.y * 9.81 * 1.45) / Math.max(85, this.speedMs);
-      const coordQ = new THREE.Quaternion().setFromAxisAngle(
-        new THREE.Vector3(0, 1, 0),
-        bankTurnRate * dt
-      );
-      this.playerQuat.premultiply(coordQ).normalize();
-    }
-
-    // Stall nose-drop toward horizon/earth when below 118 kts
-    if (knots < 118) {
-      const stallDropStrength = ((118 - knots) / 60) * 0.85 * dt;
-      const worldHorizAxis = new THREE.Vector3(0, 1, 0).cross(fwdVec).normalize();
-      if (worldHorizAxis.lengthSq() > 0.01) {
-        const dropQ = new THREE.Quaternion().setFromAxisAngle(worldHorizAxis, stallDropStrength);
+    // Enforced stall nose-drop pitching moment toward earth/horizon so stalled climbs pitch over into recovery dive
+    if (this.stallSeverity > 0.02) {
+      const midFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.playerQuat);
+      const midRight = new THREE.Vector3(1, 0, 0).applyQuaternion(this.playerQuat);
+      const climbBoost = 1 + Math.max(0, midFwd.y) * 1.25;
+      const aboveRecoveryDive = Math.max(0, Math.min(1, (midFwd.y + 0.36) / 0.52));
+      const stallDropAngle = this.stallSeverity * 0.76 * climbBoost * aboveRecoveryDive * dt;
+      if (stallDropAngle > 0.00001) {
+        const worldHorizAxis = new THREE.Vector3(0, 1, 0).cross(midFwd);
+        if (worldHorizAxis.lengthSq() > 0.001) {
+          worldHorizAxis.normalize();
+        } else {
+          worldHorizAxis.copy(midRight);
+        }
+        const dropQ = new THREE.Quaternion().setFromAxisAngle(worldHorizAxis, stallDropAngle);
         this.playerQuat.premultiply(dropQ).normalize();
       }
     }
 
+    // Re-evaluate post-rotation body axes and true AOA / Sideslip for 3D aerodynamic force vectors
     const noseFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.playerQuat);
+    const rightVec = new THREE.Vector3(1, 0, 0).applyQuaternion(this.playerQuat);
+    const upVec = new THREE.Vector3(0, 1, 0).applyQuaternion(this.playerQuat);
 
-    // G-load & AOA computation
-    const pitchPullG = 1 + this.smoothPitch * (this.speedMs / 46) * 1.65;
-    const bankG = upVec.y > 0.25 ? Math.min(2.4, 1 / Math.max(0.35, upVec.y)) - 1 : 0;
-    const targetG = Math.max(-2.5, Math.min(9.2, pitchPullG + bankG * 0.45));
-    this.gLoad += (targetG - this.gLoad) * Math.min(1, 8 * dt);
+    const vFwdPost = this.playerVel.dot(noseFwd);
+    const vUpPost = this.playerVel.dot(upVec);
+    const vRightPost = this.playerVel.dot(rightVec);
+
+    const aoaRad = Math.atan2(-vUpPost, Math.max(8, vFwdPost));
+    this.aoaDeg = Math.max(-45, Math.min(60, (aoaRad * 180) / Math.PI));
+    const betaRad = Math.asin(Math.max(-1, Math.min(1, vRightPost / Math.max(12, curSpeed))));
+    this.sideslipDeg = (betaRad * 180) / Math.PI;
+
+    const q = 0.5 * airDensity * curSpeed * curSpeed;
+    const mach = curSpeed / 340.3;
+    const aero = this.evaluateAerodynamics(
+      this.aoaDeg,
+      betaRad,
+      mach,
+      storesDrag,
+      this.stallSeverity
+    );
+
+    const liftForceN = q * WING_AREA_M2 * aero.cl;
+    const dragForceN = q * WING_AREA_M2 * aero.cd;
+    const sideForceN = -q * WING_AREA_M2 * 0.85 * betaRad;
+
+    // Exact orthogonal aerodynamic force basis:
+    // Drag opposes velocity (-velDir); Lift is perpendicular to velDir in the wing symmetry plane (rightVec x velDir),
+    // ensuring Lift does ZERO work on kinetic energy (true potential <-> kinetic energy conservation!).
+    const liftDir = new THREE.Vector3().crossVectors(rightVec, velDir);
+    if (liftDir.lengthSq() > 0.0001) {
+      liftDir.normalize();
+    } else {
+      liftDir.copy(upVec);
+    }
+    const sideDir = new THREE.Vector3().crossVectors(velDir, liftDir).normalize();
+
+    const nonGravForce = new THREE.Vector3()
+      .addScaledVector(noseFwd, thrustN)
+      .addScaledVector(velDir, -dragForceN)
+      .addScaledVector(liftDir, liftForceN)
+      .addScaledVector(sideDir, sideForceN);
+
+    const nonGravAccel = nonGravForce.divideScalar(massKg);
+
+    // Felt cockpit G-load (specific normal force along aircraft dorsal axis)
+    const rawG = Math.max(-3.2, Math.min(9.4, nonGravAccel.dot(upVec) / GRAVITY));
+    this.gLoad += (rawG - this.gLoad) * Math.min(1, 10 * dt);
     if (this.gLoad > this.peakG) this.peakG = this.gLoad;
 
-    this.aoaDeg = Math.max(-6, Math.min(24, 1.8 + (this.gLoad - 1) * 2.1 + (this.isStalling ? 8 : 0)));
+    // Integrate 3D velocity with aerodynamic + thrust acceleration and Earth gravity (-9.81 m/s^2)
+    this.playerVel.addScaledVector(nonGravAccel, dt);
+    this.playerVel.y -= GRAVITY * dt;
 
-    // Thrust, Drag & Gravity Energy Model
-    const altitudeDensity = Math.max(0.55, 1 - this.playerPos.y / 16000);
-    const milThrustAccel = this.throttle * 44 * altitudeDensity;
-    const abThrustAccel = this.afterburner ? 38 * altitudeDensity : 0;
-
-    const baseParasiticDrag = 0.00038 * this.speedMs * this.speedMs;
-    const gearDrag = this.gearDown ? 0.00045 * this.speedMs * this.speedMs + 3.2 : 0;
-    const brakeDrag = this.airbrakeActive ? 0.00095 * this.speedMs * this.speedMs + 9.5 : 0;
-    const inducedTurnDrag = Math.max(0, this.gLoad - 1.1) * 2.85;
-    const gravityClimbAccel = -9.81 * noseFwd.y * 0.92;
-
-    const netAccel =
-      milThrustAccel +
-      abThrustAccel +
-      gravityClimbAccel -
-      baseParasiticDrag -
-      gearDrag -
-      brakeDrag -
-      inducedTurnDrag;
-
-    this.speedMs = Math.max(38, Math.min(435, this.speedMs + netAccel * dt));
-
-    // Align velocity vector smoothly with nose (simulates AOA flight-path lag!)
-    const curDir =
-      this.playerVel.lengthSq() > 1 ? this.playerVel.clone().normalize() : noseFwd.clone();
-    const alignRate = this.isStalling ? 1.4 : 4.2;
-    curDir.lerp(noseFwd, Math.min(1, alignRate * dt)).normalize();
-    if (this.isStalling) {
-      curDir.y -= 0.32 * dt;
-      curDir.normalize();
+    let newSpeed = this.playerVel.length();
+    if (newSpeed > 440) {
+      this.playerVel.multiplyScalar(440 / newSpeed);
+      newSpeed = 440;
     }
+    this.speedMs = newSpeed;
+    this.indicatedAirspeedMs = newSpeed * sqrtRho;
 
-    this.playerVel.copy(curDir).multiplyScalar(this.speedMs);
     this.playerPos.addScaledVector(this.playerVel, dt);
     this.verticalSpeedMs = this.playerVel.y;
 
-    // Keep player inside outer operational theater boundary softly
+    // Keep player inside outer operational theater boundary softly (rotating both attitude and 3D velocity)
     const maxBound = WORLD_HALF_M - 800;
     if (Math.abs(this.playerPos.x) > maxBound || Math.abs(this.playerPos.z) > maxBound) {
       const toCenter = new THREE.Vector3(-this.playerPos.x, 0, -this.playerPos.z).normalize();
       this.playerPos.x = Math.max(-maxBound, Math.min(maxBound, this.playerPos.x));
       this.playerPos.z = Math.max(-maxBound, Math.min(maxBound, this.playerPos.z));
-      const turnBackQ = new THREE.Quaternion().setFromUnitVectors(
-        new THREE.Vector3(noseFwd.x, 0, noseFwd.z).normalize(),
-        toCenter
-      );
-      this.playerQuat.premultiply(turnBackQ);
+      const flatNose = new THREE.Vector3(noseFwd.x, 0, noseFwd.z);
+      if (flatNose.lengthSq() > 0.01) {
+        flatNose.normalize();
+        const turnBackQ = new THREE.Quaternion().setFromUnitVectors(flatNose, toCenter);
+        this.playerQuat.premultiply(turnBackQ).normalize();
+        this.playerVel.applyQuaternion(turnBackQ);
+      }
       this.setBanner('THEATER BOUNDARY // RETURNING TO COMBAT SECTOR', 2.5);
     }
 
     // High-G wingtip contrail puffs
-    if (this.gLoad > 5.4 && Math.random() < 0.45) {
+    if (this.gLoad > 5.2 && Math.random() < 0.48) {
       for (const side of [-1, 1]) {
         const tipOffset = new THREE.Vector3(side * 8.4, 0.2, 2.5).applyQuaternion(this.playerQuat);
         this.effects.spawnSmokePuff(this.playerPos.clone().add(tipOffset), 1.4, 0xeef6ff);
@@ -1037,7 +1388,7 @@ export class FlightSimulation {
     const newGroundY = this.terrain.getHeightAt(this.playerPos.x, this.playerPos.z);
     const agl = this.playerPos.y - newGroundY;
     this.pullUpWarning =
-      !this.gearDown && agl < 155 && this.verticalSpeedMs < -14;
+      !this.gearDown && agl < 165 && this.verticalSpeedMs < -13.5;
 
     // Touchdown or Terrain Impact check
     if (this.playerPos.y <= newGroundY + 2.85) {
@@ -1051,6 +1402,11 @@ export class FlightSimulation {
         // Successful landing touchdown!
         this.onGround = true;
         this.playerPos.y = newGroundY + 2.75;
+        this.pitchRate = 0;
+        this.rollRate = 0;
+        this.yawRate = 0;
+        this.isStalling = false;
+        this.stallSeverity = 0;
         this.audio.playTouchdown();
         const obj = this.getPrimaryObjectivesState();
         if (obj.allPrimaryDone) {
@@ -2369,7 +2725,7 @@ export class FlightSimulation {
     else if (this.rwrThreats.length > 0) rwrState = 'SEARCH';
 
     this.audio.updateFlightAudio(dt, {
-      throttle: this.throttle,
+      throttle: this.enginePower,
       afterburner: this.afterburner,
       speedKnots: this.airspeedKnots,
       gunFiring,
