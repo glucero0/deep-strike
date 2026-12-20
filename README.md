@@ -23,17 +23,20 @@ This project is an independent fan homage to **MicroProse's classic *F-15 Strike
   6. `Mk-82 500lb Unguided Bomb` — Aimed via a physics-computed **CCIP** (Continuously Computed Impact Point) HUD fall-line and pipper
   7. `GBU-12 Paveway II` — Laser/GPS smart glide bomb dropped inside a HUD release window
 - **Full Sortie Loop:** Take off from the home runway, navigate waypoints to destroy both Primary Targets (plus optional Secondary Targets and defenses), evade or defeat enemy threats using Chaff, Flares, and terrain masking, and fly an ILS-guided landing back onto the home runway for sortie debriefing.
-- **Aerodynamic & Energy-Management Flight Physics:** Updated 3D flight dynamics tie lift and drag directly to airspeed (dynamic pressure) and true Angle of Attack (AOA), factor in live airframe and ordnance mass plus turbofan spool lag, enforce an aerodynamic stall state when airspeed drops below a critical threshold during steep climbs or excessive AOA pulls, and require managing energy by trading altitude for speed.
+- **Aerodynamic & Energy-Management Flight Physics:** Features two distinct flight models (`ARCADE` and `SIM`) that can be toggled on the fly. The underlying 3D flight dynamics tie lift and drag directly to airspeed (dynamic pressure) and true Angle of Attack (AOA).
+- **Unlimited Ammo Toggle:** Play with unlimited weapons, chaff, and flares by toggling the option in the tactical command or pause menus.
 
 ---
 
 ## Flight Physics & Energy Model
 
-The aircraft uses a 3D aerodynamic force and rotational-inertia flight model designed to give the loaded F-15E Strike Eagle realistic weight and energy behavior:
+The aircraft uses a 3D aerodynamic force and rotational-inertia flight model designed to give the loaded F-15E Strike Eagle realistic weight and energy behavior. You can toggle between two modes in the menu or by pressing `L` / `F4` in flight:
 
-- **Airspeed & Angle-of-Attack Lift and Drag:** Wing lift and total drag scale directly with altitude-adjusted dynamic pressure and true Angle of Attack (`AOA`). High-G turns and steep pull-ups generate heavy lift-induced and high-alpha pressure drag that rapidly bleeds airspeed, while expending external bombs and missiles reduces both aircraft mass and parasitic store drag.
-- **Enforced Stall State & Steep-Climb Threshold:** The critical stall threshold increases dynamically with payload weight, altitude, and climb steepness (displayed as a warning band on the HUD airspeed tape). Dropping below critical speed during a steep climb or pulling beyond critical AOA latches an enforced stall state: wing lift degrades, separated-flow drag spikes, aerodynamic buffet/wing-rock engages, aft-stick elevator authority drops, and the nose pitches down toward the horizon.
-- **Energy Management & Recovery:** Recovering from a stall—or sustaining high-G defensive maneuvers—demands active throttle and pitch discipline: unload AOA, lower the nose to trade altitude (potential energy) for airspeed (kinetic energy), and anticipate twin-turbofan spool response.
+- **SIM Mode:** Authentic, weighty physics. Requires managing energy by trading altitude for speed. Enforces an aerodynamic stall state when airspeed drops below a critical threshold during steep climbs or excessive AOA pulls (wing lift degrades, separated-flow drag spikes, aerodynamic buffet/wing-rock engages, aft-stick elevator authority drops, and the nose pitches down toward the horizon).
+- **ARCADE Mode:** Snappy, forgiving controls. Bypasses the strict AOA solver for direct pitch response, eliminates payload-induced sluggishness, and removes aerodynamic stall flow separation at combat speeds so you can focus purely on action.
+
+Under the hood, both modes share a unified physics engine:
+- **Airspeed & Angle-of-Attack Lift and Drag:** Wing lift and total drag scale directly with altitude-adjusted dynamic pressure and true Angle of Attack (`AOA`). High-G turns and steep pull-ups generate heavy lift-induced and high-alpha pressure drag that rapidly bleeds airspeed.
 
 ---
 
@@ -73,6 +76,7 @@ Press **`H`** or **`Esc`** at any time during flight to pause and view the on-sc
 | **Landing Gear Up / Down** | `G` |
 | **Cycle Navigation Waypoint (`WP1` / `WP2` / `RTB`)** | `N` |
 | **Toggle Virtual Mouse Flight Stick** | `M` |
+| **Toggle Flight Model (ARCADE / SIM)** | `L` / `F4` |
 
 ### Weapons, Sensors & Countermeasures
 | Action | Keys / Input |
@@ -92,6 +96,29 @@ Press **`H`** or **`Esc`** at any time during flight to pause and view the on-sc
 | **Cycle Camera View** | `V` |
 | **Direct Camera Views** | `8` or `F1` Cockpit HUD / `9` or `F2` External Chase / `0` or `F3` Target Padlock |
 | **Control Reference & Tactical Pause** | `H` / `Esc` |
+
+### Xbox Controller Support
+Deep Strike features native support for Xbox (XInput) and standard gamepads via the browser Gamepad API. Connect your controller and press any button to activate it.
+
+| Action | Xbox Controller Binding |
+| :--- | :--- |
+| **Throttle Up / Afterburner** | `RT` (Right Trigger) |
+| **Throttle Down / Idle** | `LT` (Left Trigger) |
+| **Pitch Nose Up / Down** | `Left Stick Y-Axis` |
+| **Roll Left / Right** | `Left Stick X-Axis` |
+| **Rudder Yaw / Runway Steering** | `Right Stick X-Axis` |
+| **Airbrake & Runway Wheel Brakes** | `Full LT` / `D-pad Down` / `B` (Hold) |
+| **Landing Gear Up / Down** | `D-pad Up` |
+| **Cycle Navigation Waypoint** | `View` (Back/Select) |
+| **Fire Selected Weapon / Drop Bomb** | `A` |
+| **Cycle Weapon** | `B` |
+| **Designate / Lock Target Near Nose** | `X` |
+| **Cycle Next Air / Ground Target** | `D-pad Right` |
+| **Deploy Chaff (Radar Defeat)** | `LB` (Left Bumper) |
+| **Deploy Flare (IR Heat Defeat)** | `RB` (Right Bumper) |
+| **Deploy Salvo (Chaff + Flare)** | `D-pad Left` |
+| **Cycle Camera View** | `Y` |
+| **Control Reference & Tactical Pause** | `Menu` (Start) |
 
 *Standard USB/Bluetooth gamepads are also supported automatically via the browser Gamepad API.*
 

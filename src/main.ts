@@ -16,9 +16,11 @@ class DeepStrikeApp {
   private readonly screens: ScreenManager;
 
   private readonly settings: ControlSettings = {
+    flightModel: 'ARCADE',
     invertPitch: false,
     mouseStickEnabled: false,
     muted: false,
+    unlimitedAmmo: false,
   };
 
   private sim: FlightSimulation | null = null;
@@ -102,6 +104,12 @@ class DeepStrikeApp {
 
     this.sim = new FlightSimulation(scenario, difficulty, loadout, this.audio);
     this.sim.resize(window.innerWidth, window.innerHeight);
+    if (this.input.hasGamepad()) {
+      this.sim.setBanner(
+        'CLEARED FOR TAKEOFF // HOLD [RT] THROTTLE UP - PULL BACK [LEFT STICK] AT 145 KTS',
+        9.0
+      );
+    }
     this.audio.startFlightLoop();
   }
 
@@ -142,11 +150,30 @@ class DeepStrikeApp {
     this.lastFrameTime = now;
 
     this.input.pollGamepadTriggers();
+    this.screens.updateGamepadStatus(this.input.hasGamepad(), this.input.getGamepadLabel());
+
+    const connectedPadLabel = this.input.consumeGamepadNotice();
+    if (connectedPadLabel) {
+      this.audio.playUiClick(true);
+      if (this.sim && !this.sim.isFinished) {
+        this.sim.setBanner(
+          `${connectedPadLabel} ONLINE // [RT] THROTTLE+  [LT] THROTTLE-/BRAKE  [LS] FLY  [A] FIRE`,
+          4.5
+        );
+      }
+    }
 
     if (this.sim) {
-      // Toggle Help / Tactical Pause on H or Escape
-      if (this.input.consumePress('KeyH') || this.input.consumePress('Escape')) {
+      // Toggle Help / Tactical Pause on H, Escape, or Xbox Start/Menu button (or B while paused)
+      if (
+        this.input.consumePress('KeyH') ||
+        this.input.consumePress('Escape') ||
+        this.input.consumePress('GamepadStart') ||
+        (this.paused && this.input.consumePress('GamepadB'))
+      ) {
         this.setPaused(!this.paused);
+      } else {
+        this.input.consumePress('GamepadB');
       }
 
       // Toggle Mouse Stick Flight on M
@@ -159,6 +186,13 @@ class DeepStrikeApp {
             : 'VIRTUAL MOUSE FLIGHT STICK OFF (KEYBOARD / GAMEPAD)',
           2.5
         );
+      }
+
+      // Toggle Flight Model on L or F4
+      if (!this.paused && (this.input.consumePress('KeyL') || this.input.consumePress('F4'))) {
+        this.settings.flightModel = this.settings.flightModel === 'ARCADE' ? 'SIM' : 'ARCADE';
+        this.audio.playUiClick(true);
+        this.sim.setBanner(`FLIGHT MODEL: ${this.settings.flightModel} // ACTIVE`, 2.5);
       }
 
       if (!this.paused && !this.sim.isFinished) {
@@ -177,6 +211,20 @@ class DeepStrikeApp {
         this.screens.showDebriefing(stats);
       }
     } else if (this.previewSim) {
+      // Allow launching from Pre-Mission Menu or re-flying from Debrief via Xbox Start/Menu button
+      if (this.input.consumePress('GamepadStart')) {
+        if (this.screens.isMenuVisible()) {
+          this.screens.launchCurrentSortie();
+        } else if (this.screens.isDebriefVisible()) {
+          this.screens.hideAllOverlays();
+          this.startSortie(this.lastScenario, this.lastDifficulty, this.lastLoadout);
+        }
+      } else if (this.screens.isDebriefVisible() && this.input.consumePress('GamepadB')) {
+        this.audio.playUiClick(false);
+        this.abortToMenu();
+      }
+      this.input.clearTransient();
+
       // Orbit camera gently around the parked F-15E Strike Eagle behind the menu
       this.previewAngle += dt * 0.25;
       const p = this.previewSim.playerPos;

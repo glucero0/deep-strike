@@ -48,6 +48,8 @@ export class ScreenManager {
   public selectedScenarioIndex = 0;
   public selectedDifficulty: DifficultyLevel = 'VETERAN';
   public currentLoadout: LoadoutCounts = getDefaultLoadout();
+  private gamepadConnected = false;
+  private gamepadLabel: string | null = null;
 
   constructor(
     menuEl: HTMLElement,
@@ -84,6 +86,42 @@ export class ScreenManager {
     this.helpEl.classList.add('hidden');
   }
 
+  public isMenuVisible(): boolean {
+    return !this.menuEl.classList.contains('hidden');
+  }
+
+  public isDebriefVisible(): boolean {
+    return !this.debriefEl.classList.contains('hidden');
+  }
+
+  public updateGamepadStatus(connected: boolean, label: string | null): void {
+    if (this.gamepadConnected === connected && this.gamepadLabel === label) {
+      return;
+    }
+    this.gamepadConnected = connected;
+    this.gamepadLabel = label;
+
+    const text = this.formatPadBadgeText();
+    document.querySelectorAll<HTMLElement>('.js-gamepad-badge').forEach((el) => {
+      el.textContent = text;
+      el.classList.toggle('online', connected);
+    });
+  }
+
+  private formatPadBadgeText(): string {
+    return this.gamepadConnected
+      ? `PAD: ${this.gamepadLabel || 'GAMEPAD'} READY`
+      : 'PAD: PRESS ANY PAD BTN';
+  }
+
+  public launchCurrentSortie(): void {
+    this.audio.playUiClick(true);
+    this.hideAllOverlays();
+    this.callbacks.onLaunchSortie(this.selectedScenario, this.selectedDifficulty, {
+      ...this.currentLoadout,
+    });
+  }
+
   public renderPreMissionMenu(): void {
     const scn = this.selectedScenario;
     const diff = DIFFICULTY_PROFILES[this.selectedDifficulty];
@@ -115,8 +153,15 @@ export class ScreenManager {
             <div class="cmd-subtitle">MICROPROSE-ERA 3D STRIKE FIGHTER SIMULATION // TWIN-ENGINE MULTI-ROLE INTERDICTOR</div>
           </div>
           <div class="header-actions">
+            <span class="pad-status-badge js-gamepad-badge ${this.gamepadConnected ? 'online' : ''}">${this.formatPadBadgeText()}</span>
             <button id="menu-pitch-btn" class="vga-btn cyan">
               PITCH: ${this.settings.invertPitch ? 'ARCADE (UP=CLIMB)' : 'SIM STICK (DOWN=PULL UP)'}
+            </button>
+            <button id="menu-fm-btn" class="vga-btn cyan">
+              FLIGHT MODEL: ${this.settings.flightModel}
+            </button>
+            <button id="menu-ammo-btn" class="vga-btn cyan">
+              AMMO: ${this.settings.unlimitedAmmo ? 'UNLIMITED' : 'STANDARD'}
             </button>
             <button id="menu-mute-btn" class="vga-btn">
               AUDIO: ${this.settings.muted ? 'MUTED' : 'ON'}
@@ -319,6 +364,20 @@ export class ScreenManager {
 
     this.menuEl.querySelector('#menu-pitch-btn')?.addEventListener('click', () => {
       this.settings.invertPitch = !this.settings.invertPitch;
+      this.audio.playUiClick(true);
+      this.callbacks.onSettingsChanged();
+      this.renderPreMissionMenu();
+    });
+
+    this.menuEl.querySelector('#menu-fm-btn')?.addEventListener('click', () => {
+      this.settings.flightModel = this.settings.flightModel === 'ARCADE' ? 'SIM' : 'ARCADE';
+      this.audio.playUiClick(true);
+      this.callbacks.onSettingsChanged();
+      this.renderPreMissionMenu();
+    });
+
+    this.menuEl.querySelector('#menu-ammo-btn')?.addEventListener('click', () => {
+      this.settings.unlimitedAmmo = !this.settings.unlimitedAmmo;
       this.audio.playUiClick(true);
       this.callbacks.onSettingsChanged();
       this.renderPreMissionMenu();
@@ -633,35 +692,42 @@ export class ScreenManager {
 
         <div class="controls-columns">
           <div>
-            <div style="color:#44eeff; font-size:12px; font-weight:bold; margin-bottom:6px;">FLIGHT & NAVIGATION</div>
-            <div class="key-row"><span>Throttle Up / Afterburner (>85%)</span><span class="key-badge">W / SHIFT / +</span></div>
-            <div class="key-row"><span>Throttle Down / Idle</span><span class="key-badge">S / CTRL / -</span></div>
-            <div class="key-row"><span>Pitch Nose Up / Down</span><span class="key-badge">${
-              this.settings.invertPitch ? 'UP / DOWN ARROWS' : 'DOWN / UP ARROWS'
+            <div style="color:#44eeff; font-size:12px; font-weight:bold; margin-bottom:6px;">FLIGHT & NAVIGATION (KEY / XBOX)</div>
+            <div class="key-row"><span>Throttle Up / Afterburner (>85%)</span><span class="key-badge">RT / W / SHIFT</span></div>
+            <div class="key-row"><span>Throttle Down / Idle</span><span class="key-badge">LT / S / CTRL</span></div>
+            <div class="key-row"><span>Pitch Nose Up / Down</span><span class="key-badge">LS-Y / ${
+              this.settings.invertPitch ? 'UP-DN' : 'DN-UP'
             }</span></div>
-            <div class="key-row"><span>Roll Left / Right</span><span class="key-badge">LEFT / RIGHT ARROWS</span></div>
-            <div class="key-row"><span>Rudder Yaw / Runway Steer</span><span class="key-badge">A / D</span></div>
-            <div class="key-row"><span>Airbrake & Runway Wheel Brakes</span><span class="key-badge">B (HOLD)</span></div>
-            <div class="key-row"><span>Landing Gear Up / Down</span><span class="key-badge">G</span></div>
-            <div class="key-row"><span>Cycle Navigation Waypoint / ILS</span><span class="key-badge">N</span></div>
+            <div class="key-row"><span>Roll Left / Right</span><span class="key-badge">LS-X / L-R ARROWS</span></div>
+            <div class="key-row"><span>Rudder Yaw / Runway Steer</span><span class="key-badge">RS-X / A & D</span></div>
+            <div class="key-row"><span>Airbrake & Wheel Brakes</span><span class="key-badge">FULL LT / DPAD-DN / B</span></div>
+            <div class="key-row"><span>Landing Gear Up / Down</span><span class="key-badge">DPAD-UP / G</span></div>
+            <div class="key-row"><span>Cycle Navigation Waypoint / ILS</span><span class="key-badge">VIEW / N</span></div>
           </div>
 
           <div>
             <div style="color:#44eeff; font-size:12px; font-weight:bold; margin-bottom:6px;">COMBAT, SENSORS & CAMERAS</div>
-            <div class="key-row"><span>Fire Selected Weapon / Drop Bomb</span><span class="key-badge">SPACE / ENTER</span></div>
-            <div class="key-row"><span>Cycle Weapon / Direct Select</span><span class="key-badge">C / KEYS 1-7</span></div>
-            <div class="key-row"><span>Designate Target Under Nose</span><span class="key-badge">T</span></div>
-            <div class="key-row"><span>Cycle Next Air / Ground Target</span><span class="key-badge">TAB / Y</span></div>
-            <div class="key-row"><span>Deploy Chaff (Radar Defeat)</span><span class="key-badge">E</span></div>
-            <div class="key-row"><span>Deploy Flare (IR Heat Defeat)</span><span class="key-badge">F</span></div>
-            <div class="key-row"><span>Salvo Both Chaff + Flare</span><span class="key-badge">Q</span></div>
-            <div class="key-row"><span>Camera: Cockpit / Chase / Padlock</span><span class="key-badge">V (OR 8 / 9 / 0)</span></div>
+            <div class="key-row"><span>Fire Selected Weapon / Drop Bomb</span><span class="key-badge">A / SPACE / ENTER</span></div>
+            <div class="key-row"><span>Cycle Weapon / Direct Select</span><span class="key-badge">B / C / KEYS 1-7</span></div>
+            <div class="key-row"><span>Designate Target Under Nose</span><span class="key-badge">X / T</span></div>
+            <div class="key-row"><span>Cycle Next Air / Ground Target</span><span class="key-badge">DPAD-RT / TAB / Y</span></div>
+            <div class="key-row"><span>Deploy Chaff (Radar Defeat)</span><span class="key-badge">LB / E</span></div>
+            <div class="key-row"><span>Deploy Flare (IR Heat Defeat)</span><span class="key-badge">RB / F</span></div>
+            <div class="key-row"><span>Salvo Both Chaff + Flare</span><span class="key-badge">DPAD-LT / Q</span></div>
+            <div class="key-row"><span>Camera: Cockpit / Chase / Padlock</span><span class="key-badge">Y / V (OR 8/9/0)</span></div>
           </div>
         </div>
 
-        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:4px;">
+        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:4px; align-items:center;">
+          <span class="pad-status-badge js-gamepad-badge ${this.gamepadConnected ? 'online' : ''}">${this.formatPadBadgeText()}</span>
           <button id="help-pitch-btn" class="vga-btn cyan">
             PITCH AXIS: ${this.settings.invertPitch ? 'ARCADE (UP=CLIMB)' : 'FLIGHT STICK (DOWN=PULL UP)'}
+          </button>
+          <button id="help-fm-btn" class="vga-btn cyan">
+            FLIGHT MODEL: ${this.settings.flightModel}
+          </button>
+          <button id="help-ammo-btn" class="vga-btn cyan">
+            AMMO: ${this.settings.unlimitedAmmo ? 'UNLIMITED' : 'STANDARD'}
           </button>
           <button id="help-mouse-btn" class="vga-btn cyan">
             VIRTUAL MOUSE STICK [M]: ${this.settings.mouseStickEnabled ? 'ENABLED' : 'OFF'}
@@ -685,6 +751,20 @@ export class ScreenManager {
 
     this.helpEl.querySelector('#help-pitch-btn')?.addEventListener('click', () => {
       this.settings.invertPitch = !this.settings.invertPitch;
+      this.audio.playUiClick(true);
+      this.callbacks.onSettingsChanged();
+      this.renderHelpOverlay();
+    });
+
+    this.helpEl.querySelector('#help-fm-btn')?.addEventListener('click', () => {
+      this.settings.flightModel = this.settings.flightModel === 'ARCADE' ? 'SIM' : 'ARCADE';
+      this.audio.playUiClick(true);
+      this.callbacks.onSettingsChanged();
+      this.renderHelpOverlay();
+    });
+
+    this.helpEl.querySelector('#help-ammo-btn')?.addEventListener('click', () => {
+      this.settings.unlimitedAmmo = !this.settings.unlimitedAmmo;
       this.audio.playUiClick(true);
       this.callbacks.onSettingsChanged();
       this.renderHelpOverlay();
