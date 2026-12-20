@@ -747,11 +747,11 @@ export class FlightSimulation {
     this.flightTimeSec += dt;
 
     // Handle discrete cockpit hotkeys
-    this.handleDiscreteInputs(input);
+    this.handleDiscreteInputs(input, settings);
 
     // Sample continuous axes & update F-15E flight dynamics
     const axes = input.sampleAxes(settings);
-    this.updatePlayerFlightModel(dt, axes);
+    this.updatePlayerFlightModel(dt, axes, settings);
 
     // Update terrain masking status
     const groundY = this.terrain.getHeightAt(this.playerPos.x, this.playerPos.z);
@@ -769,14 +769,19 @@ export class FlightSimulation {
     let gunFiringNow = false;
 
     if (isVulcan) {
-      if (axes.fireHeld && this.ammo.VULCAN > 0 && !this.onGround) {
+      if (axes.fireHeld && (this.ammo.VULCAN > 0 || settings.unlimitedAmmo) && !this.onGround) {
         gunFiringNow = true;
         if (this.weaponCooldown <= 0) {
-          this.fireSelectedWeapon();
+          this.fireSelectedWeapon(settings);
         }
       }
-    } else if (input.consumePress('Space') || input.consumePress('Enter') || input.consumePress('MouseFire')) {
-      this.fireSelectedWeapon();
+    } else if (
+      input.consumePress('Space') ||
+      input.consumePress('Enter') ||
+      input.consumePress('MouseFire') ||
+      input.consumePress('GamepadFire')
+    ) {
+      this.fireSelectedWeapon(settings);
     }
 
     // Update countermeasures, projectiles, enemy AI, and RWR
@@ -792,7 +797,7 @@ export class FlightSimulation {
     this.syncAudio(dt, gunFiringNow);
   }
 
-  private handleDiscreteInputs(input: InputManager): void {
+  private handleDiscreteInputs(input: InputManager, settings: ControlSettings): void {
     if (input.consumePress('KeyC')) this.cycleWeapon(1);
     if (input.consumePress('Digit1')) this.selectWeaponDirect(0);
     if (input.consumePress('Digit2')) this.selectWeaponDirect(1);
@@ -812,11 +817,11 @@ export class FlightSimulation {
     if (input.consumePress('KeyN')) this.cycleWaypoint();
     if (input.consumePress('KeyG')) this.toggleGear();
 
-    if (input.consumePress('KeyE')) this.deployCountermeasure('CHAFF');
-    if (input.consumePress('KeyF')) this.deployCountermeasure('FLARE');
+    if (input.consumePress('KeyE')) this.deployCountermeasure('CHAFF', settings);
+    if (input.consumePress('KeyF')) this.deployCountermeasure('FLARE', settings);
     if (input.consumePress('KeyQ')) {
-      this.deployCountermeasure('CHAFF');
-      this.deployCountermeasure('FLARE');
+      this.deployCountermeasure('CHAFF', settings);
+      this.deployCountermeasure('FLARE', settings);
     }
   }
 
@@ -923,7 +928,8 @@ export class FlightSimulation {
       yaw: number;
       throttleDelta: number;
       airbrake: boolean;
-    }
+    },
+    settings: ControlSettings
   ): void {
     const SEA_LEVEL_RHO = 1.225;
     const WING_AREA_M2 = 56.5;
@@ -941,7 +947,7 @@ export class FlightSimulation {
     this.airbrakeActive = axes.airbrake;
 
     // Smooth control surface deflection (weighty hydraulic actuator feel)
-    const resp = 8.5 * dt;
+    const resp = settings.flightModel === 'ARCADE' ? 20 * dt : 8.5 * dt;
     this.smoothPitch += (axes.pitch - this.smoothPitch) * Math.min(1, resp);
     this.smoothRoll += (axes.roll - this.smoothRoll) * Math.min(1, resp * 1.15);
     this.smoothYaw += (axes.yaw - this.smoothYaw) * Math.min(1, resp);
@@ -961,7 +967,7 @@ export class FlightSimulation {
     // Mass, stores drag, atmosphere & engine thrust
     const { massKg, storesDrag } = this.computeAircraftMassAndStores();
     const weightN = massKg * GRAVITY;
-    const inertiaScale = 22000 / massKg;
+    const inertiaScale = settings.flightModel === 'ARCADE' ? 1.0 : 22000 / massKg;
 
     const rhoRatio = Math.max(0.28, Math.exp(-Math.max(0, this.playerPos.y) / 9200));
     const airDensity = SEA_LEVEL_RHO * rhoRatio;
@@ -1164,9 +1170,16 @@ export class FlightSimulation {
       this.stallSeverity = Math.max(0, this.stallSeverity - 3.2 * dt);
     }
 
+    if (settings.flightModel === 'ARCADE' && this.indicatedAirspeedMs >= 49) {
+      this.isStalling = false;
+      this.stallSeverity = 0;
+    }
+
     // Dynamic-pressure control authority & heavy airframe rotational inertia
     const qControl = Math.max(0.18, Math.min(1.12, Math.sqrt(preQ / 11000)));
-    const highSpeedStiff = Math.max(0.7, 1 - Math.max(0, this.indicatedAirspeedMs - 225) / 420);
+    const highSpeedStiff = settings.flightModel === 'ARCADE'
+      ? Math.max(0.85, 1 - Math.max(0, this.indicatedAirspeedMs - 225) / 800)
+      : Math.max(0.7, 1 - Math.max(0, this.indicatedAirspeedMs - 225) / 420);
 
     // Pre-compute current aerodynamic lift & flight-path rotation rate in the pitch plane (omega_path)
     const preMach = curSpeed / 340.3;
@@ -1191,53 +1204,6 @@ export class FlightSimulation {
     const omegaPathRad = normalNetForceN / (massKg * Math.max(40, curSpeed));
 
     // 1. Short-Period Pitch Dynamics:
-    // Stick commands target Angle of Attack within CAS G-limit (or overshoots into stall if pulled hard at low speed)
-    const maxPosGAlphaDeg = Math.min(
-      critAoaDeg + 5.5,
-      zeroLiftAoaDeg + (8.8 * weightN) / Math.max(1, preQ * WING_AREA_M2 * 0.088)
-    );
-    const maxNegGAlphaDeg = Math.max(
-      negCritAoaDeg - 3.5,
-      zeroLiftAoaDeg - (2.8 * weightN) / Math.max(1, preQ * WING_AREA_M2 * 0.08)
-    );
-
-    // 1G trim AOA for hands-off stability
-    const normalGravShare = Math.max(0.15, Math.min(1.0, preUpVec.y));
-    const reqClTrim = (weightN * normalGravShare) / Math.max(85000, preQ * WING_AREA_M2);
-    const trimAoaDeg = Math.max(
-      -1.0,
-      Math.min(critAoaDeg - 2.6, zeroLiftAoaDeg + reqClTrim / 0.092)
-    );
-
-    let aoaCmdDeg = trimAoaDeg;
-    if (this.smoothPitch >= 0) {
-      // Below ~165 kts EAS, dynamic pressure / CAS alpha-limiting weakens so aggressive full aft stick can exceed critAoaDeg
-      const lowSpeedOverAlpha =
-        Math.max(0, 1 - Math.max(0, this.indicatedAirspeedMs - 66) / 22) * 5.2;
-      const posAoaLimit = Math.min(critAoaDeg - 1.3 + lowSpeedOverAlpha, maxPosGAlphaDeg);
-      aoaCmdDeg = trimAoaDeg + this.smoothPitch * Math.max(1.5, posAoaLimit - trimAoaDeg);
-    } else {
-      const negAoaLimit = Math.max(negCritAoaDeg + 1.8, maxNegGAlphaDeg);
-      aoaCmdDeg = trimAoaDeg + -this.smoothPitch * (negAoaLimit - trimAoaDeg);
-    }
-
-    if (this.isStalling) {
-      // Stalled horizontal stabilators cannot sustain high AOA; forward stick still commands negative AOA for recovery
-      aoaCmdDeg = Math.min(aoaCmdDeg, 5.0 * (1 - this.stallSeverity * 0.6));
-    }
-
-    const aoaErrorRad = ((aoaCmdDeg - preAoaDeg) * Math.PI) / 180;
-    const shortPeriodStiffness =
-      (this.isStalling && this.smoothPitch >= 0 ? 1.4 : 3.6) *
-      Math.max(0.32, qControl) *
-      inertiaScale;
-    const maxAoaRate = 1.05 * Math.max(0.35, qControl) * inertiaScale;
-    const desiredAoaRate = Math.max(
-      -maxAoaRate,
-      Math.min(maxAoaRate, aoaErrorRad * shortPeriodStiffness)
-    );
-    const pathFollowWeight = 1 - 0.65 * this.stallSeverity;
-
     // Aerodynamic stall buffet & uncommanded wing-rock
     const buffetPitch =
       this.stallSeverity > 0.04
@@ -1250,18 +1216,78 @@ export class FlightSimulation {
           (Math.sin(this.flightTimeSec * 19.3) * 0.26 + Math.sin(this.flightTimeSec * 6.9) * 0.22)
         : 0;
 
-    const targetPitchRate = omegaPathRad * pathFollowWeight + desiredAoaRate + buffetPitch;
-    this.pitchRate += (targetPitchRate - this.pitchRate) * Math.min(1, 6.2 * inertiaScale * dt);
+    if (settings.flightModel === 'ARCADE') {
+      const maxPitchRate = 1.65;
+      const targetPitchRate = this.smoothPitch * maxPitchRate;
+      this.pitchRate += (targetPitchRate - this.pitchRate) * Math.min(1, 16 * dt);
+    } else {
+      // Stick commands target Angle of Attack within CAS G-limit (or overshoots into stall if pulled hard at low speed)
+      const maxPosGAlphaDeg = Math.min(
+        critAoaDeg + 5.5,
+        zeroLiftAoaDeg + (8.8 * weightN) / Math.max(1, preQ * WING_AREA_M2 * 0.088)
+      );
+      const maxNegGAlphaDeg = Math.max(
+        negCritAoaDeg - 3.5,
+        zeroLiftAoaDeg - (2.8 * weightN) / Math.max(1, preQ * WING_AREA_M2 * 0.08)
+      );
+
+      // 1G trim AOA for hands-off stability
+      const normalGravShare = Math.max(0.15, Math.min(1.0, preUpVec.y));
+      const reqClTrim = (weightN * normalGravShare) / Math.max(85000, preQ * WING_AREA_M2);
+      const trimAoaDeg = Math.max(
+        -1.0,
+        Math.min(critAoaDeg - 2.6, zeroLiftAoaDeg + reqClTrim / 0.092)
+      );
+
+      let aoaCmdDeg = trimAoaDeg;
+      if (this.smoothPitch >= 0) {
+        // Below ~165 kts EAS, dynamic pressure / CAS alpha-limiting weakens so aggressive full aft stick can exceed critAoaDeg
+        const lowSpeedOverAlpha =
+          Math.max(0, 1 - Math.max(0, this.indicatedAirspeedMs - 66) / 22) * 5.2;
+        const posAoaLimit = Math.min(critAoaDeg - 1.3 + lowSpeedOverAlpha, maxPosGAlphaDeg);
+        aoaCmdDeg = trimAoaDeg + this.smoothPitch * Math.max(1.5, posAoaLimit - trimAoaDeg);
+      } else {
+        const negAoaLimit = Math.max(negCritAoaDeg + 1.8, maxNegGAlphaDeg);
+        aoaCmdDeg = trimAoaDeg + -this.smoothPitch * (negAoaLimit - trimAoaDeg);
+      }
+
+      if (this.isStalling) {
+        // Stalled horizontal stabilators cannot sustain high AOA; forward stick still commands negative AOA for recovery
+        aoaCmdDeg = Math.min(aoaCmdDeg, 5.0 * (1 - this.stallSeverity * 0.6));
+      }
+
+      const aoaErrorRad = ((aoaCmdDeg - preAoaDeg) * Math.PI) / 180;
+      const shortPeriodStiffness =
+        (this.isStalling && this.smoothPitch >= 0 ? 1.4 : 3.6) *
+        Math.max(0.32, qControl) *
+        inertiaScale;
+      const maxAoaRate = 1.05 * Math.max(0.35, qControl) * inertiaScale;
+      const desiredAoaRate = Math.max(
+        -maxAoaRate,
+        Math.min(maxAoaRate, aoaErrorRad * shortPeriodStiffness)
+      );
+      const pathFollowWeight = 1 - 0.65 * this.stallSeverity;
+
+      const targetPitchRate = omegaPathRad * pathFollowWeight + desiredAoaRate + buffetPitch;
+      this.pitchRate += (targetPitchRate - this.pitchRate) * Math.min(1, 6.2 * inertiaScale * dt);
+    }
 
     // 2. Roll rate: Heavy wing/store roll inertia + stall aileron degradation
-    const rollStallScale = 1 - 0.56 * this.stallSeverity;
-    const maxRollRate = 1.92 * qControl * highSpeedStiff * inertiaScale * rollStallScale;
-    const targetRollRate = -this.smoothRoll * maxRollRate + buffetRoll;
-    this.rollRate += (targetRollRate - this.rollRate) * Math.min(1, 5.6 * inertiaScale * dt);
+    if (settings.flightModel === 'ARCADE') {
+      const maxRollRate = 3.6 * qControl * highSpeedStiff * inertiaScale;
+      const targetRollRate = -this.smoothRoll * maxRollRate;
+      this.rollRate += (targetRollRate - this.rollRate) * Math.min(1, 16 * dt);
+    } else {
+      const rollStallScale = 1 - 0.56 * this.stallSeverity;
+      const maxRollRate = 1.92 * qControl * highSpeedStiff * inertiaScale * rollStallScale;
+      const targetRollRate = -this.smoothRoll * maxRollRate + buffetRoll;
+      this.rollRate += (targetRollRate - this.rollRate) * Math.min(1, 5.6 * inertiaScale * dt);
+    }
 
     // 3. Yaw rate: Rudder + twin-tail directional weathercocking + kinematic bank/stability-axis turn coordination
     const rudderYaw = -this.smoothYaw * 0.48 * qControl * inertiaScale;
-    const weathercockYaw = -2.65 * Math.max(0.32, qControl) * preBetaRad;
+    const weathercockMult = settings.flightModel === 'ARCADE' ? -1.1 : -2.65;
+    const weathercockYaw = weathercockMult * Math.max(0.32, qControl) * preBetaRad;
     const bankCoordYaw =
       preUpVec.y > -0.25 && curSpeed > 45 ? (GRAVITY * preRightVec.y) / Math.max(65, curSpeed) : 0;
     const stabilityRollYaw = -this.rollRate * Math.sin(Math.max(-0.35, Math.min(0.35, preAoaRad)));
@@ -1627,18 +1653,20 @@ export class FlightSimulation {
     };
   }
 
-  private fireSelectedWeapon(): void {
+  private fireSelectedWeapon(settings: ControlSettings): void {
     if (this.onGround || this.weaponCooldown > 0) return;
 
     const spec = this.selectedWeaponSpec;
     const count = this.ammo[spec.id];
-    if (count <= 0) {
+    if (count <= 0 && !settings.unlimitedAmmo) {
       this.audio.playUiClick(false);
       this.setBanner(`${spec.shortName} EXPENDED // PRESS [C] TO CYCLE WEAPON`, 2.0);
       return;
     }
 
-    this.ammo[spec.id]--;
+    if (!settings.unlimitedAmmo) {
+      this.ammo[spec.id]--;
+    }
     this.munitionsFired[spec.id]++;
     this.weaponCooldown = spec.cooldownSec;
 
@@ -1751,22 +1779,22 @@ export class FlightSimulation {
     });
   }
 
-  public deployCountermeasure(type: 'CHAFF' | 'FLARE'): void {
+  public deployCountermeasure(type: 'CHAFF' | 'FLARE', settings: ControlSettings): void {
     if (this.onGround) return;
 
     if (type === 'CHAFF') {
-      if (this.chaffCount <= 0) {
+      if (this.chaffCount <= 0 && !settings.unlimitedAmmo) {
         this.setBanner('CHAFF DISPENSER EMPTY!', 1.8);
         return;
       }
-      this.chaffCount--;
+      if (!settings.unlimitedAmmo) this.chaffCount--;
       this.chaffUsed++;
     } else {
-      if (this.flareCount <= 0) {
+      if (this.flareCount <= 0 && !settings.unlimitedAmmo) {
         this.setBanner('FLARE DISPENSER EMPTY!', 1.8);
         return;
       }
-      this.flareCount--;
+      if (!settings.unlimitedAmmo) this.flareCount--;
       this.flaresUsed++;
     }
 
@@ -2678,6 +2706,16 @@ export class FlightSimulation {
     const noseFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.playerQuat);
     const upVec = new THREE.Vector3(0, 1, 0).applyQuaternion(this.playerQuat);
 
+    const targetFov = (this.afterburner || this.airspeedKnots > 420) ? 72 : 62;
+    const fovDelta = targetFov - this.camera.fov;
+    if (Math.abs(fovDelta) > 0.05) {
+      this.camera.fov += fovDelta * Math.min(1, 4.5 * dt);
+      if (Math.abs(this.camera.fov - targetFov) <= 0.05) {
+        this.camera.fov = targetFov;
+      }
+      this.camera.updateProjectionMatrix();
+    }
+
     if (this.cameraMode === 'COCKPIT') {
       const eyeOffset = new THREE.Vector3(0, 1.35, -6.1).applyQuaternion(this.playerQuat);
       this.camera.position.copy(this.playerPos).add(eyeOffset);
@@ -2688,7 +2726,7 @@ export class FlightSimulation {
       const gy = this.terrain.getHeightAt(desiredPos.x, desiredPos.z);
       desiredPos.y = Math.max(gy + 3.5, desiredPos.y);
 
-      this.chaseCamPos.lerp(desiredPos, Math.min(1, 10 * dt));
+      this.chaseCamPos.lerp(desiredPos, Math.min(1, 4.5 * dt));
       this.camera.position.copy(this.chaseCamPos);
 
       const lookTarget = this.playerPos.clone().addScaledVector(noseFwd, 36);

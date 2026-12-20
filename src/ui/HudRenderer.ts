@@ -95,14 +95,14 @@ export class HudRenderer {
 
     // 3. Cockpit Canopy Frame & Lower Instrument Panel (in Cockpit mode) or Tactical Corner MFDs
     if (isCockpit) {
-      this.drawCockpitFrameAndDash(sim);
+      this.drawCockpitFrameAndDash(sim, settings);
     } else {
       this.drawExternalViewHeaderAndMfds(sim);
     }
 
     // 4. Top tactical notification banner & bottom quick-help hint
     this.drawStatusBanner(sim);
-    this.drawFooterControlsBar(sim, settings);
+    this.drawFooterControlsBar(sim, input, settings);
   }
 
   private projectWorld(sim: FlightSimulation, worldPos: THREE.Vector3): ProjectedPoint {
@@ -599,7 +599,7 @@ export class HudRenderer {
     this.drawAltitudeColumn(sim, cx + halfW + 6, cy);
 
     // 5. Lower HUD Combat & Navigation Readout
-    this.drawHudLowerData(sim, cx, cy + halfH + 8);
+    this.drawHudLowerData(sim, cx, cy + halfH + 8, settings);
 
     // 6. Urgent Flashing Center Warnings (STALL, PULL UP, MISSILE LAUNCH)
     const blink = Math.floor(performance.now() / 190) % 2 === 0;
@@ -938,7 +938,7 @@ export class HudRenderer {
     }
   }
 
-  private drawHudLowerData(sim: FlightSimulation, cx: number, topY: number): void {
+  private drawHudLowerData(sim: FlightSimulation, cx: number, topY: number, settings: ControlSettings): void {
     const ctx = this.ctx;
     const spec = sim.selectedWeaponSpec;
     const ammoLeft = sim.ammo[spec.id];
@@ -949,9 +949,10 @@ export class HudRenderer {
     ctx.fillRect(cx - 175, topY, 350, 42);
     ctx.strokeRect(cx - 175, topY, 350, 42);
 
+    const ammoStr = settings.unlimitedAmmo ? 'Unltd.' : ammoLeft.toString();
     ctx.font = 'bold 13px "Courier New", monospace';
-    ctx.fillStyle = ammoLeft > 0 ? HUD_GREEN : HUD_RED;
-    ctx.fillText(`WPN: ${spec.hudCode} [${ammoLeft}]`, cx - 165, topY + 17);
+    ctx.fillStyle = (ammoLeft > 0 || settings.unlimitedAmmo) ? HUD_GREEN : HUD_RED;
+    ctx.fillText(`WPN: ${spec.hudCode} [${ammoStr}]`, cx - 165, topY + 17);
 
     const wp = sim.waypoints[sim.activeWaypointIndex];
     if (wp) {
@@ -962,10 +963,12 @@ export class HudRenderer {
       ctx.fillText(`${wp.shortCode} ${distNm}NM`, cx + 32, topY + 17);
     }
 
+    const chaffStr = settings.unlimitedAmmo ? 'Unltd.' : sim.chaffCount.toString();
+    const flareStr = settings.unlimitedAmmo ? 'Unltd.' : sim.flareCount.toString();
     ctx.font = 'bold 11px "Courier New", monospace';
     ctx.fillStyle = HUD_GREEN;
     ctx.fillText(
-      `CHF:${sim.chaffCount}  FLR:${sim.flareCount}  HULL:${Math.ceil(sim.playerHp)}%`,
+      `CHF:${chaffStr}  FLR:${flareStr}  HULL:${Math.ceil(sim.playerHp)}%`,
       cx - 165,
       topY + 34
     );
@@ -985,7 +988,7 @@ export class HudRenderer {
    * Draws authentic late-80s/early-90s F-15E cockpit canopy arch, glare shield,
    * Up-Front Controller (UFC), Left Tactical Radar MFD, and Right RWR Scope MFD.
    */
-  private drawCockpitFrameAndDash(sim: FlightSimulation): void {
+  private drawCockpitFrameAndDash(sim: FlightSimulation, settings: ControlSettings): void {
     const ctx = this.ctx;
     const w = this.width;
     const h = this.height;
@@ -1076,7 +1079,8 @@ export class HudRenderer {
     const spec = sim.selectedWeaponSpec;
     ctx.fillStyle = HUD_GREEN;
     ctx.fillText(`SEL: ${spec.shortName}`, ufcX + 10, ufcY + 36);
-    ctx.fillText(`QTY: ${sim.ammo[spec.id]}  RNG: ${(spec.maxRangeM / TACTICAL_NM_METERS).toFixed(1)}NM`, ufcX + 10, ufcY + 52);
+    const ammoStr = settings.unlimitedAmmo ? 'Unltd.' : sim.ammo[spec.id].toString();
+    ctx.fillText(`QTY: ${ammoStr}  RNG: ${(spec.maxRangeM / TACTICAL_NM_METERS).toFixed(1)}NM`, ufcX + 10, ufcY + 52);
 
     const obj = sim.getPrimaryObjectivesState();
     ctx.fillStyle = obj.pri1Destroyed ? HUD_GREEN : HUD_AMBER;
@@ -1086,8 +1090,10 @@ export class HudRenderer {
 
     // Hull & Countermeasures bar in UFC
     if (ufcH > 112) {
+      const chaffStr = settings.unlimitedAmmo ? 'Unltd.' : sim.chaffCount.toString();
+      const flareStr = settings.unlimitedAmmo ? 'Unltd.' : sim.flareCount.toString();
       ctx.fillStyle = HUD_CYAN;
-      ctx.fillText(`CHAFF [E]: ${sim.chaffCount}  FLR [F]: ${sim.flareCount}`, ufcX + 10, ufcY + 108);
+      ctx.fillText(`CHAFF [E]: ${chaffStr}  FLR [F]: ${flareStr}`, ufcX + 10, ufcY + 108);
       ctx.fillStyle = sim.playerHp > 45 ? HUD_GREEN : HUD_RED;
       ctx.fillText(`AIRFRAME: ${Math.ceil(sim.playerHp)}%`, ufcX + 10, ufcY + 125);
     }
@@ -1396,13 +1402,20 @@ export class HudRenderer {
     ctx.restore();
   }
 
-  private drawFooterControlsBar(sim: FlightSimulation, settings: ControlSettings): void {
+  private drawFooterControlsBar(
+    sim: FlightSimulation,
+    input: InputManager,
+    settings: ControlSettings
+  ): void {
     const ctx = this.ctx;
     ctx.save();
     ctx.font = 'bold 11px "Courier New", monospace';
-    const hint = `[H/ESC] HELP & PAUSE | [W/S] THR | [ARROWS] FLY | [SPACE] FIRE | [C] WPN | [T] LOCK | [E/F] CM | [G] GEAR | [V] CAM${
-      settings.mouseStickEnabled ? ' | [M] MOUSE ON' : ''
-    }`;
+    const hasPad = input.hasGamepad();
+    const hint = hasPad
+      ? `[START/H] PAUSE | [RT/LT] THR & BRK | [LS] FLY | [RS] YAW | [A] FIRE | [B] WPN | [X] LOCK | [LB/RB] CM | [DPAD-UP] GEAR | [Y] CAM`
+      : `[H/ESC] HELP & PAUSE | [W/S] THR | [ARROWS] FLY | [SPACE] FIRE | [C] WPN | [T] LOCK | [E/F] CM | [G] GEAR | [V] CAM${
+          settings.mouseStickEnabled ? ' | [M] MOUSE ON' : ''
+        }`;
     const tw = ctx.measureText(hint).width + 24;
     ctx.fillStyle = 'rgba(4, 16, 8, 0.76)';
     ctx.fillRect(this.width * 0.5 - tw / 2, this.height - 19, tw, 17);

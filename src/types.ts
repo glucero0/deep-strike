@@ -154,10 +154,14 @@ export interface DifficultyProfile {
   scoreMultiplier: number;
 }
 
+export type FlightModelMode = 'ARCADE' | 'SIM';
+
 export interface ControlSettings {
+  flightModel: FlightModelMode;
   invertPitch: boolean;
   mouseStickEnabled: boolean;
   muted: boolean;
+  unlimitedAmmo: boolean;
 }
 
 export interface Waypoint {
