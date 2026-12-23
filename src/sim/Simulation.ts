@@ -31,6 +31,7 @@ import {
 } from '../world/Models';
 import { TerrainSystem } from '../world/Terrain';
 import { InputManager } from './InputManager';
+import { physicsConfig } from '../config';
 
 // Conversion constants
 export const MPS_TO_KNOTS = 1.94384;
@@ -1043,7 +1044,8 @@ export class FlightSimulation {
 
       // Rolling tire resistance decreases as wings unload weight; wheel brakes engage with [B]
       const weightOnWheelsN = Math.max(0, weightN - liftN);
-      const brakeFrictionCoeff = this.airbrakeActive ? 0.44 : 0;
+      const configFric = physicsConfig?.['Landing Difficulty & Physics']?.['Surface Friction Coefficient'] ?? 0.7;
+      const brakeFrictionCoeff = this.airbrakeActive ? configFric : 0;
       const wheelDragN =
         weightOnWheelsN * (0.022 + brakeFrictionCoeff) + (this.airbrakeActive ? 26000 : 0);
 
@@ -1125,38 +1127,54 @@ export class FlightSimulation {
     this.indicatedAirspeedMs = curSpeed * sqrtRho;
 
     // Critical stall threshold scales with weight, altitude density, and steep climb angle!
-    const critAoaDeg = this.gearDown ? 18.0 : 16.5;
+    const configStallAoA = physicsConfig?.['Aerodynamic Stall Parameters & Thresholds']?.['Critical Angle of Attack (AoA)'] ?? 16.5;
+    const configStallRecoveryAoA = physicsConfig?.['Aerodynamic Stall Parameters & Thresholds']?.['Stall Recovery AoA'] ?? 12.0;
+    const configCleanStallKnots = physicsConfig?.['Aerodynamic Stall Parameters & Thresholds']?.['Clean Configuration Stall Speed'] ?? 135;
+    const configApproachStallKnots = physicsConfig?.['Aerodynamic Stall Parameters & Thresholds']?.['Landing Approach Stall Speed'] ?? 110;
+    const configSpinEntryAoA = physicsConfig?.['Aerodynamic Stall Parameters & Thresholds']?.['Spin Entry Threshold'] ?? 22;
+
+    const critAoaDeg = this.gearDown ? configStallAoA + 1.5 : configStallAoA;
     const negCritAoaDeg = -13.0;
     const zeroLiftAoaDeg = this.gearDown ? -3.6 : -1.2;
 
-    const baseCritEasMs = (this.gearDown ? 63.5 : 68.5) * Math.sqrt(massKg / 22500);
+    const cleanStallMps = configCleanStallKnots / MPS_TO_KNOTS;
+    const approachStallMps = configApproachStallKnots / MPS_TO_KNOTS;
+    const baseCritEasMs = (this.gearDown ? approachStallMps : cleanStallMps) * Math.sqrt(massKg / 22500);
     const climbFactor = Math.max(0, Math.max(preNoseFwd.y, velDir.y));
     const steepClimbPenaltyMs = Math.max(0, climbFactor - 0.34) * 26.5;
     const critTasMs = (baseCritEasMs + steepClimbPenaltyMs) / sqrtRho;
     this.criticalStallKnots = critTasMs * MPS_TO_KNOTS;
 
+    // Spin Entry Threshold: 22 degrees AoA with greater than 70% rudder deflection at sub-stall airspeed
+    const rudderDeflectionPercent = Math.abs(this.smoothYaw);
+    const subStall = curSpeed < critTasMs;
+    const entersSpin = preAoaDeg > configSpinEntryAoA && rudderDeflectionPercent > 0.7 && subStall;
+
     // Stall state enforcement with realistic aerodynamic hysteresis (must unload AOA & regain speed to recover)
     if (!this.isStalling) {
       const belowCritSpeed = curSpeed < critTasMs;
       const overCritAoa = preAoaDeg > critAoaDeg || preAoaDeg < negCritAoaDeg;
-      if (belowCritSpeed || overCritAoa) {
+      if (belowCritSpeed || overCritAoa || entersSpin) {
         this.isStalling = true;
         if (this.stallBannerCooldown <= 0) {
           this.setBanner(
-            climbFactor > 0.45 && belowCritSpeed
-              ? 'STALL! CRITICAL SPEED IN STEEP CLIMB // PITCH DOWN TO RECOVER AIRSPEED'
-              : 'AERODYNAMIC STALL! // UNLOAD PITCH & DIVE TO REGAIN ENERGY',
+            entersSpin
+              ? 'SPIN ENTERED! // RUDDER NEUTRAL & PITCH DOWN'
+              : climbFactor > 0.45 && belowCritSpeed
+                ? 'STALL! CRITICAL SPEED IN STEEP CLIMB // PITCH DOWN TO RECOVER AIRSPEED'
+                : 'AERODYNAMIC STALL! // UNLOAD PITCH & DIVE TO REGAIN ENERGY',
             3.4
           );
           this.stallBannerCooldown = 6.5;
         }
       }
     } else {
-      const recoverTasMs = (baseCritEasMs + steepClimbPenaltyMs * 0.55 + 6.5) / sqrtRho;
+      const stallWarningMarginKnots = physicsConfig?.['Aerodynamic Stall Parameters & Thresholds']?.['Stall Warning Margin'] ?? 10;
+      const recoverTasMs = (baseCritEasMs + steepClimbPenaltyMs * 0.55 + (stallWarningMarginKnots / MPS_TO_KNOTS)) / sqrtRho;
       const speedRecovered = curSpeed >= recoverTasMs;
-      const aoaUnloaded = preAoaDeg <= critAoaDeg - 3.8 && preAoaDeg >= negCritAoaDeg + 3.0;
+      const aoaUnloaded = preAoaDeg <= configStallRecoveryAoA && preAoaDeg >= negCritAoaDeg + 3.0;
       const pitchManageOk = preNoseFwd.y < 0.48 || curSpeed >= recoverTasMs + 16;
-      if (speedRecovered && aoaUnloaded && pitchManageOk) {
+      if (speedRecovered && aoaUnloaded && pitchManageOk && !entersSpin) {
         this.isStalling = false;
       }
     }
@@ -1217,7 +1235,8 @@ export class FlightSimulation {
         : 0;
 
     if (settings.flightModel === 'ARCADE') {
-      const maxPitchRate = 1.65;
+      const configTurnRate = physicsConfig?.['Flight Physics & Mechanics']?.['Turn Rate'] ?? 45;
+      const maxPitchRate = (configTurnRate * Math.PI) / 180;
       const targetPitchRate = this.smoothPitch * maxPitchRate;
       this.pitchRate += (targetPitchRate - this.pitchRate) * Math.min(1, 16 * dt);
     } else {
@@ -1268,7 +1287,15 @@ export class FlightSimulation {
       );
       const pathFollowWeight = 1 - 0.65 * this.stallSeverity;
 
-      const targetPitchRate = omegaPathRad * pathFollowWeight + desiredAoaRate + buffetPitch;
+      let targetPitchRate = omegaPathRad * pathFollowWeight + desiredAoaRate + buffetPitch;
+      
+      if (this.isStalling) {
+        const dropRateDeg = physicsConfig?.['Aerodynamic Stall Parameters & Thresholds']?.['Post-Stall Pitch Drop Rate'] ?? 25;
+        const stallDropRad = (dropRateDeg * Math.PI / 180) * this.stallSeverity;
+        // Natural nose-down pitching moment upon entering full aerodynamic stall
+        targetPitchRate -= stallDropRad;
+      }
+
       this.pitchRate += (targetPitchRate - this.pitchRate) * Math.min(1, 6.2 * inertiaScale * dt);
     }
 
@@ -1345,7 +1372,8 @@ export class FlightSimulation {
 
     const liftForceN = q * WING_AREA_M2 * aero.cl;
     const dragForceN = q * WING_AREA_M2 * aero.cd;
-    const sideForceN = -q * WING_AREA_M2 * 0.85 * betaRad;
+    const configCrosswind = physicsConfig?.['Landing Difficulty & Physics']?.['Crosswind Sensitivity Multiplier'] ?? 1.2;
+    const sideForceN = -q * WING_AREA_M2 * 0.85 * betaRad * configCrosswind;
 
     // Exact orthogonal aerodynamic force basis:
     // Drag opposes velocity (-velDir); Lift is perpendicular to velDir in the wing symmetry plane (rightVec x velDir),
@@ -1375,10 +1403,16 @@ export class FlightSimulation {
     this.playerVel.addScaledVector(nonGravAccel, dt);
     this.playerVel.y -= GRAVITY * dt;
 
+    const climbRateFt = physicsConfig?.['Flight Physics & Mechanics']?.['Climb Rate'] ?? 50;
+    const descentRateFt = physicsConfig?.['Flight Physics & Mechanics']?.['Descent Rate'] ?? 65;
+    this.playerVel.y = Math.min(climbRateFt * 0.3048, Math.max(-descentRateFt * 0.3048, this.playerVel.y));
+
     let newSpeed = this.playerVel.length();
-    if (newSpeed > 440) {
-      this.playerVel.multiplyScalar(440 / newSpeed);
-      newSpeed = 440;
+    const configTopSpeedKnots = physicsConfig?.['Flight Physics & Mechanics']?.['Top Speed'] ?? 450;
+    const topSpeedMs = configTopSpeedKnots / MPS_TO_KNOTS;
+    if (newSpeed > topSpeedMs) {
+      this.playerVel.multiplyScalar(topSpeedMs / newSpeed);
+      newSpeed = topSpeedMs;
     }
     this.speedMs = newSpeed;
     this.indicatedAirspeedMs = newSpeed * sqrtRho;
@@ -1410,45 +1444,56 @@ export class FlightSimulation {
       }
     }
 
+    const configMaxSinkFt = physicsConfig?.['Landing Difficulty & Physics']?.['Max Safe Touchdown Vertical Speed'] ?? 10;
+    const maxSinkMs = -(configMaxSinkFt * 0.3048);
+
     // Ground proximity "PULL UP" warning
     const newGroundY = this.terrain.getHeightAt(this.playerPos.x, this.playerPos.z);
     const agl = this.playerPos.y - newGroundY;
     this.pullUpWarning =
-      !this.gearDown && agl < 165 && this.verticalSpeedMs < -13.5;
+      !this.gearDown && agl < 165 && this.verticalSpeedMs < maxSinkMs;
 
     // Touchdown or Terrain Impact check
     if (this.playerPos.y <= newGroundY + 2.85) {
-      const onRunway = this.isWithinRunwayEnvelope(1.12);
-      const bankCos = upVec.y; // 1 = wings level
-      const safeSink = this.verticalSpeedMs > -13.5; // up to ~2650 fpm forgiven in sim-lite
-      const safeSpeed = this.airspeedKnots < 245;
-      const safeAttitude = bankCos > 0.82 && noseFwd.y > -0.22;
-
-      if (onRunway && this.gearDown && safeSink && safeSpeed && safeAttitude) {
-        // Successful landing touchdown!
-        this.onGround = true;
-        this.playerPos.y = newGroundY + 2.75;
-        this.pitchRate = 0;
-        this.rollRate = 0;
-        this.yawRate = 0;
-        this.isStalling = false;
-        this.stallSeverity = 0;
-        this.audio.playTouchdown();
-        const obj = this.getPrimaryObjectivesState();
-        if (obj.allPrimaryDone) {
-          this.setBanner('TOUCHDOWN! HOLD BRAKES [B] & THROTTLE IDLE [S] TO COMPLETE MISSION', 5.0);
-        } else {
-          this.setBanner('TOUCHDOWN! BRAKE TO A STOP [B] FOR REARM & REPAIR', 4.5);
-        }
+      const configBounceFt = physicsConfig?.['Landing Difficulty & Physics']?.['Bounce Recovery Threshold'] ?? 5;
+      const bounceMs = -(configBounceFt * 0.3048);
+      if (this.verticalSpeedMs < bounceMs && this.verticalSpeedMs >= maxSinkMs && this.gearDown && this.isWithinRunwayEnvelope(1.12)) {
+         this.playerVel.y = -this.verticalSpeedMs * 0.35; // bounce up slightly
+         this.playerPos.y = newGroundY + 2.85 + 0.1;
+         this.audio.playTouchdown();
       } else {
-        let reason = 'CONTROLLED FLIGHT INTO TERRAIN (CFIT)';
-        if (onRunway && !this.gearDown) reason = 'CRASHED ON RUNWAY (LANDING GEAR RETRACTED)';
-        else if (onRunway && !safeSink) reason = 'HARD LANDING STRUCTURAL FAILURE';
-        else if (onRunway && !safeSpeed) reason = 'OVERRAN TOUCHDOWN SPEED (> 245 KTS)';
-        else if (this.scenario.palette.hasWater && newGroundY <= this.scenario.palette.waterLevelM + 0.5) {
-          reason = 'IMPACTED OCEAN SURFACE';
+        const onRunway = this.isWithinRunwayEnvelope(1.12);
+        const bankCos = upVec.y; // 1 = wings level
+        const safeSink = this.verticalSpeedMs >= maxSinkMs; // dynamically driven by config
+        const safeSpeed = this.airspeedKnots < 245;
+        const safeAttitude = bankCos > 0.82 && noseFwd.y > -0.22;
+
+        if (onRunway && this.gearDown && safeSink && safeSpeed && safeAttitude) {
+          // Successful landing touchdown!
+          this.onGround = true;
+          this.playerPos.y = newGroundY + 2.75;
+          this.pitchRate = 0;
+          this.rollRate = 0;
+          this.yawRate = 0;
+          this.isStalling = false;
+          this.stallSeverity = 0;
+          this.audio.playTouchdown();
+          const obj = this.getPrimaryObjectivesState();
+          if (obj.allPrimaryDone) {
+            this.setBanner('TOUCHDOWN! HOLD BRAKES [B] & THROTTLE IDLE [S] TO COMPLETE MISSION', 5.0);
+          } else {
+            this.setBanner('TOUCHDOWN! BRAKE TO A STOP [B] FOR REARM & REPAIR', 4.5);
+          }
+        } else {
+          let reason = 'CONTROLLED FLIGHT INTO TERRAIN (CFIT)';
+          if (onRunway && !this.gearDown) reason = 'CRASHED ON RUNWAY (LANDING GEAR RETRACTED)';
+          else if (onRunway && !safeSink) reason = 'HARD LANDING STRUCTURAL FAILURE';
+          else if (onRunway && !safeSpeed) reason = 'OVERRAN TOUCHDOWN SPEED (> 245 KTS)';
+          else if (this.scenario.palette.hasWater && newGroundY <= this.scenario.palette.waterLevelM + 0.5) {
+            reason = 'IMPACTED OCEAN SURFACE';
+          }
+          this.triggerPlayerDestruction('CRASHED', reason);
         }
-        this.triggerPlayerDestruction('CRASHED', reason);
       }
     }
 
@@ -1630,8 +1675,9 @@ export class FlightSimulation {
     const signedAcross = fromNorth ? -across : across;
     const locAngleRad = Math.atan2(signedAcross, distToThresh);
 
-    // Desired 3.5 degree glideslope
-    const desiredAlt = baseElev + Math.tan((3.5 * Math.PI) / 180) * distToThresh;
+    // Desired glideslope
+    const configGlideSlope = physicsConfig?.['Landing Difficulty & Physics']?.['Glide Slope Angle'] ?? 3.0;
+    const desiredAlt = baseElev + Math.tan((configGlideSlope * Math.PI) / 180) * distToThresh;
     const altErrorM = this.playerPos.y - desiredAlt;
     const gsErrorNorm = Math.max(-1, Math.min(1, altErrorM / Math.max(35, distToThresh * 0.04)));
     const locErrorNorm = Math.max(-1, Math.min(1, locAngleRad / 0.16));
@@ -1641,13 +1687,15 @@ export class FlightSimulation {
     const hdgDot = Math.max(-1, Math.min(1, flatNose.dot(landingDir)));
     const hdgErrDeg = Math.acos(hdgDot) * (180 / Math.PI);
 
+    const configAlignTol = physicsConfig?.['Landing Difficulty & Physics']?.['Alignment Tolerance'] ?? 15;
+
     this.ilsCue = {
       active: true,
       distanceM: distToThresh,
       localizerErrorNorm: locErrorNorm,
       glideslopeErrorNorm: gsErrorNorm,
       headingErrorDeg: hdgErrDeg,
-      aligned: Math.abs(locErrorNorm) < 0.35 && Math.abs(gsErrorNorm) < 0.45 && hdgErrDeg < 18,
+      aligned: Math.abs(locErrorNorm) < 0.35 && Math.abs(gsErrorNorm) < 0.45 && hdgErrDeg < configAlignTol,
       approachThresholdPos: threshPos,
       runwayDirVec: landingDir,
     };
