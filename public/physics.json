@@ -1,0 +1,30 @@
+{
+  "Flight Physics & Mechanics": {
+    "Climb Rate": 50,
+    "Descent Rate": 65,
+    "_comment_Turn Rate": "Adjust this first if you want to tune the physics model",
+    "Turn Rate": 45,
+    "_comment_Stall Speed": "Adjust this first if you want to tune the physics model",
+    "Stall Speed": 120,
+    "_comment_Top Speed": "Adjust this first if you want to tune the physics model",
+    "Top Speed": 450
+  },
+  "Landing Difficulty & Physics": {
+    "_comment_Max Safe Touchdown Vertical Speed": "Adjust this first if you want to tune the physics model",
+    "Max Safe Touchdown Vertical Speed": 10,
+    "Alignment Tolerance": 15,
+    "Glide Slope Angle": 3.0,
+    "Surface Friction Coefficient": 0.7,
+    "Crosswind Sensitivity Multiplier": 1.2,
+    "Bounce Recovery Threshold": 5
+  },
+  "Aerodynamic Stall Parameters & Thresholds": {
+    "Critical Angle of Attack (AoA)": 16.5,
+    "Stall Recovery AoA": 12.0,
+    "Landing Approach Stall Speed": 110,
+    "Clean Configuration Stall Speed": 135,
+    "Stall Warning Margin": 10,
+    "Post-Stall Pitch Drop Rate": 25,
+    "Spin Entry Threshold": 22
+  }
+}

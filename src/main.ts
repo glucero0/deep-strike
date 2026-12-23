@@ -8,6 +8,8 @@ import { ControlSettings, DifficultyLevel, LoadoutCounts, ScenarioConfig } from 
 import { HudRenderer } from './ui/HudRenderer';
 import { ScreenManager } from './ui/Screens';
 
+import { physicsConfig, fetchPhysicsConfig } from './config';
+
 class DeepStrikeApp {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly hudRenderer: HudRenderer;
@@ -241,6 +243,8 @@ class DeepStrikeApp {
   }
 }
 
-window.addEventListener('DOMContentLoaded', () => {
+window.addEventListener('DOMContentLoaded', async () => {
+  await fetchPhysicsConfig();
+  setInterval(fetchPhysicsConfig, 2000);
   new DeepStrikeApp();
 });
