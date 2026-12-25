@@ -123,6 +123,48 @@ export class EffectsManager {
     });
   }
 
+  public spawnContrail(pos: THREE.Vector3): void {
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.25,
+    });
+    const m = new THREE.Mesh(this.puffGeom, mat);
+    m.position.copy(pos);
+    this.group.add(m);
+    this.particles.push({
+      mesh: m,
+      velocity: new THREE.Vector3(0, 0, 0),
+      age: 0,
+      maxLife: 1.2,
+      startScale: 0.4,
+      endScale: 1.8,
+      fadeOpacity: true,
+      gravity: 0,
+    });
+  }
+
+  public spawnExhaust(pos: THREE.Vector3): void {
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xaa9988,
+      transparent: true,
+      opacity: 0.15,
+    });
+    const m = new THREE.Mesh(this.puffGeom, mat);
+    m.position.copy(pos);
+    this.group.add(m);
+    this.particles.push({
+      mesh: m,
+      velocity: new THREE.Vector3(0, 0, 0),
+      age: 0,
+      maxLife: 0.4,
+      startScale: 0.6,
+      endScale: 1.5,
+      fadeOpacity: true,
+      gravity: 0,
+    });
+  }
+
   public spawnFlakBurst(pos: THREE.Vector3): void {
     const flashMat = new THREE.MeshBasicMaterial({ color: 0xffaa33 });
     const flash = new THREE.Mesh(this.puffGeom, flashMat);
