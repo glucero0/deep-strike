@@ -183,6 +183,7 @@ export class FlightSimulation {
   private pendingReason = '';
   public isFinished = false;
   public finalStats: SortieStats | null = null;
+  public rtbPopupTriggered = false;
 
   // Telemetry stats
   private munitionsFired: Record<WeaponId, number> = {
@@ -525,9 +526,13 @@ export class FlightSimulation {
   }
 
   public cycleCameraMode(): void {
-    if (this.cameraMode === 'COCKPIT') this.cameraMode = 'CHASE';
-    else if (this.cameraMode === 'CHASE') this.cameraMode = 'PADLOCK';
-    else this.cameraMode = 'COCKPIT';
+    if (this.cameraMode === 'COCKPIT') {
+      this.cameraMode = 'CHASE';
+    } else if (this.cameraMode === 'CHASE') {
+      this.cameraMode = this.designatedTargetId ? 'PADLOCK' : 'COCKPIT';
+    } else {
+      this.cameraMode = 'COCKPIT';
+    }
     this.audio.playUiClick(false);
     this.setBanner(
       this.cameraMode === 'COCKPIT'
@@ -540,6 +545,10 @@ export class FlightSimulation {
   }
 
   public setCameraMode(mode: CameraMode): void {
+    if (mode === 'PADLOCK' && !this.designatedTargetId) {
+      this.setBanner('NO TARGET DESIGNATED FOR PADLOCK VIEW', 2.0);
+      return;
+    }
     this.cameraMode = mode;
     this.audio.playUiClick(false);
   }
@@ -813,7 +822,7 @@ export class FlightSimulation {
     if (input.consumePress('F2') || input.consumePress('Digit9')) this.setCameraMode('CHASE');
     if (input.consumePress('F3') || input.consumePress('Digit0')) this.setCameraMode('PADLOCK');
 
-    if (input.consumePress('KeyT')) this.designateBoresightOrNearestTarget();
+    if (input.consumePress('KeyT') || input.consumePress('KeyX')) this.designateBoresightOrNearestTarget();
     if (input.consumePress('Tab') || input.consumePress('KeyY')) this.cycleNextTarget();
     if (input.consumePress('KeyN')) this.cycleWaypoint();
     if (input.consumePress('KeyG')) this.toggleGear();
@@ -964,6 +973,20 @@ export class FlightSimulation {
     this.playerRig.leftElevon.rotation.x = -Math.PI / 2 + this.smoothPitch * 0.25 - this.smoothRoll * 0.15;
     this.playerRig.rightElevon.rotation.x = -Math.PI / 2 + this.smoothPitch * 0.25 + this.smoothRoll * 0.15;
     this.playerRig.root.visible = this.cameraMode === 'CHASE';
+
+    if (this.cameraMode === 'CHASE' && this.speedMs > 40 && !this.endingSequence) {
+      // Wingtip contrails
+      const leftWingtip = this.playerPos.clone().add(new THREE.Vector3(-8.6, 0.25, 4.0).applyQuaternion(this.playerQuat));
+      const rightWingtip = this.playerPos.clone().add(new THREE.Vector3(8.6, 0.25, 4.0).applyQuaternion(this.playerQuat));
+      this.effects.spawnContrail(leftWingtip);
+      this.effects.spawnContrail(rightWingtip);
+
+      // Engine exhausts
+      const leftExhaust = this.playerPos.clone().add(new THREE.Vector3(-0.9, 0.02, 7.5).applyQuaternion(this.playerQuat));
+      const rightExhaust = this.playerPos.clone().add(new THREE.Vector3(0.9, 0.02, 7.5).applyQuaternion(this.playerQuat));
+      this.effects.spawnExhaust(leftExhaust);
+      this.effects.spawnExhaust(rightExhaust);
+    }
 
     // Mass, stores drag, atmosphere & engine thrust
     const { massKg, storesDrag } = this.computeAircraftMassAndStores();
@@ -2044,10 +2067,8 @@ export class FlightSimulation {
         p.mesh.quaternion.copy(p.quaternion);
       }
 
-      // Smoke trail for missiles
+      // Smoke trail for missiles and bullets
       if (
-        p.guidance !== 'GUN' &&
-        p.guidance !== 'ENEMY_AAA' &&
         p.guidance !== 'CCIP_BOMB' &&
         p.guidance !== 'SMART_BOMB'
       ) {
@@ -2056,7 +2077,7 @@ export class FlightSimulation {
           p.smokeAcc = 0;
           this.effects.spawnSmokePuff(
             p.position,
-            p.weaponId === 'AGM84' || p.guidance === 'ENEMY_SAM' ? 3.2 : 2.1,
+            p.weaponId === 'AGM84' || p.guidance === 'ENEMY_SAM' ? 3.2 : (p.guidance === 'GUN' || p.guidance === 'ENEMY_AAA' ? 0.8 : 2.1),
             p.isPlayer ? 0xe8eef5 : 0xd6cfc8
           );
         }
@@ -2525,6 +2546,7 @@ export class FlightSimulation {
       if (air.destroyed || !air.active) continue;
 
       air.fireCooldown = Math.max(0, air.fireCooldown - dt);
+      air.gunCooldown = Math.max(0, air.gunCooldown - dt);
       air.radarJammedTimer = Math.max(0, air.radarJammedTimer - dt);
       if (air.evadeTimer > 0) air.evadeTimer -= dt;
 
@@ -2619,6 +2641,18 @@ export class FlightSimulation {
       air.mesh.position.copy(air.position);
       air.mesh.quaternion.copy(air.quaternion);
 
+      if (air.speedMs > 40) {
+        // Wingtip contrails
+        const leftWingtip = air.position.clone().add(new THREE.Vector3(-11.0, 0.25, 4.0).applyQuaternion(air.quaternion));
+        const rightWingtip = air.position.clone().add(new THREE.Vector3(11.0, 0.25, 4.0).applyQuaternion(air.quaternion));
+        this.effects.spawnContrail(leftWingtip);
+        this.effects.spawnContrail(rightWingtip);
+
+        // Engine exhaust
+        const exhaust = air.position.clone().add(new THREE.Vector3(0, 0.02, 10.0).applyQuaternion(air.quaternion));
+        this.effects.spawnExhaust(exhaust);
+      }
+
       // Enemy Interceptor Radar & Weapons Logic
       air.isPaintingPlayer = false;
       air.isLockingPlayer = false;
@@ -2631,6 +2665,12 @@ export class FlightSimulation {
         }
 
         const maxEngageDist = this.difficulty === 'ROOKIE' ? 5200 : 7800;
+        
+        if (noseDot > 0.88 && distToPlayer < 1800 && air.gunCooldown <= 0) {
+          this.fireEnemyAirGun(air, distToPlayer);
+          air.gunCooldown = 0.12;
+        }
+
         if (noseDot > 0.82 && distToPlayer < maxEngageDist && distToPlayer > 420) {
           air.isLockingPlayer = true;
           air.lockTimer += dt;
@@ -2688,6 +2728,55 @@ export class FlightSimulation {
         : `BANDIT FOX-1 (RADAR MISSILE)! // DEPLOY CHAFF [E] & BREAK!`,
       3.4
     );
+  }
+
+  private fireEnemyAirGun(air: SimEnemyAircraft, dist: number): void {
+    const muzzle = air.position.clone().addScaledVector(new THREE.Vector3(0, 0, -1).applyQuaternion(air.quaternion), 5);
+    const shellSpeed = 950;
+    const tof = dist / shellSpeed;
+    const aimPoint = this.playerPos.clone().addScaledVector(this.playerVel, tof * 0.9);
+
+    const inaccuracy = (1.2 - this.diffProfile.aaaAccuracyMult * 0.5) * 0.04;
+    const dir = aimPoint
+      .sub(muzzle)
+      .normalize()
+      .add(
+        new THREE.Vector3(
+          (Math.random() - 0.5) * inaccuracy,
+          (Math.random() - 0.5) * inaccuracy,
+          (Math.random() - 0.5) * inaccuracy
+        )
+      )
+      .normalize();
+
+    const mesh = buildTracerMesh(true);
+    mesh.position.copy(muzzle);
+    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, -1), dir);
+    mesh.quaternion.copy(q);
+    this.scene.add(mesh);
+
+    this.projectiles.push({
+      id: `gun-${this.uidCounter++}`,
+      isPlayer: false,
+      weaponId: 'ENEMY_AAA',
+      guidance: 'ENEMY_AAA',
+      position: muzzle,
+      velocity: dir.multiplyScalar(shellSpeed + air.speedMs),
+      quaternion: q,
+      speedMs: shellSpeed + air.speedMs,
+      turnRateRad: 0,
+      damage: 10,
+      splashRadiusM: 10,
+      ageSec: 0,
+      maxLifeSec: 3.0,
+      targetId: null,
+      targetIsAir: true,
+      spoofed: false,
+      decoyTargetPos: null,
+      energyBleed: 0,
+      mesh,
+      smokeAcc: 0,
+    });
   }
 
   private compileRwrThreats(): void {
@@ -2782,14 +2871,16 @@ export class FlightSimulation {
       this.camera.lookAt(lookTarget);
     } else {
       // PADLOCK / TARGET VIEW: canopy camera slewed directly onto designated target!
-      const eyeOffset = new THREE.Vector3(0, 1.55, -5.8).applyQuaternion(this.playerQuat);
-      this.camera.position.copy(this.playerPos).add(eyeOffset);
       const tgt = this.getDesignatedTargetInfo();
       if (tgt) {
+        const eyeOffset = new THREE.Vector3(0, 1.55, -5.8).applyQuaternion(this.playerQuat);
+        this.camera.position.copy(this.playerPos).add(eyeOffset);
         this.camera.up.set(0, 1, 0);
         this.camera.lookAt(tgt.position);
       } else {
-        this.camera.quaternion.copy(this.playerQuat);
+        // Target lost or destroyed while in padlock
+        this.cameraMode = 'CHASE';
+        this.setBanner('TARGET LOST - REVERTING TO CHASE CAM', 2.0);
       }
     }
   }

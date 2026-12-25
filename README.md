@@ -84,7 +84,7 @@ Press **`H`** or **`Esc`** at any time during flight to pause and view the on-sc
 | **Fire Selected Weapon / Drop Bomb** | `Space` / `Enter` *(or Left-Click when Mouse Stick is active)* |
 | **Cycle Weapon** | `C` *(or Right-Click when Mouse Stick is active)* |
 | **Direct Select Weapon (1–7)** | `1` Vulcan, `2` AIM-9, `3` AIM-120, `4` AGM-65, `5` AGM-84, `6` Mk-82, `7` GBU-12 |
-| **Designate / Lock Target Near Nose** | `T` |
+| **Designate / Lock Target Near Nose** | `X` / `T` |
 | **Cycle Next Air / Ground Target** | `Tab` / `Y` |
 | **Deploy Chaff (Radar Defeat)** | `E` |
 | **Deploy Flare (IR Heat Defeat)** | `F` |
@@ -128,7 +128,7 @@ Deep Strike features native support for Xbox (XInput) and standard gamepads via 
 1. **Takeoff:** Hold `W` to engage full afterburner on the runway. Once airspeed passes **145 KTS**, pull back (`Down Arrow`) to rotate into a shallow initial climb, press `G` to retract landing gear, and allow airspeed to build before pitching into steeper climbs.
 2. **Energy & Stall Management:** Watch the **AOA** readout and the dynamic stall band on the left HUD airspeed tape during steep climbs and hard break turns. If `** STALL // PITCH DOWN **` triggers, relax aft stick and lower the nose below the horizon to trade altitude for airspeed before pulling back out.
 3. **Terrain Masking:** Flying below the scenario's radar floor (~550–650 ft AGL, indicated by `[MASKED]` on the HUD) or behind mountain ridges breaks enemy SAM radar line-of-sight.
-4. **Landing & Mission Completion:** After destroying both Primary Targets (`PRI-1` and `PRI-2`), follow `WP0 RTB` back to base, align with the cyan **ILS approach gates**, drop landing gear (`G`), slow to **150–195 KTS**, touch down smoothly on the runway, and hold `B` + `S` until stopped to trigger the Debriefing screen. (Landing mid-mission before completing objectives rearms and repairs your aircraft.)
+4. **Landing & Mission Completion:** After destroying both Primary Targets (`PRI-1` and `PRI-2`), you will receive a "MISSION ACCOMPLISHED" popup clearing you to return to base. Follow `WP0 RTB` back to base, align with the cyan **ILS approach gates**, drop landing gear (`G`), slow to **150–195 KTS**, touch down smoothly on the runway, and hold `B` + `S` until stopped to trigger the Debriefing screen. (Landing mid-mission before completing objectives rearms and repairs your aircraft.)
 
 ---
 

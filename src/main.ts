@@ -42,8 +42,9 @@ class DeepStrikeApp {
     const menuEl = document.getElementById('menu-screen');
     const debriefEl = document.getElementById('debrief-screen');
     const helpEl = document.getElementById('help-overlay');
+    const rtbPopupEl = document.getElementById('rtb-popup');
 
-    if (!viewportEl || !hudCanvas || !menuEl || !debriefEl || !helpEl) {
+    if (!viewportEl || !hudCanvas || !menuEl || !debriefEl || !helpEl || !rtbPopupEl) {
       throw new Error('Missing required DOM containers');
     }
 
@@ -62,6 +63,7 @@ class DeepStrikeApp {
       menuEl,
       debriefEl,
       helpEl,
+      rtbPopupEl,
       this.audio,
       this.settings,
       {
@@ -71,6 +73,9 @@ class DeepStrikeApp {
           this.startSortie(this.lastScenario, this.lastDifficulty, this.lastLoadout),
         onAbortToMenu: () => this.abortToMenu(),
         onSettingsChanged: () => {},
+        onDismissRtb: () => {
+          this.setPaused(false);
+        }
       }
     );
 
@@ -115,15 +120,18 @@ class DeepStrikeApp {
     this.audio.startFlightLoop();
   }
 
-  private setPaused(pause: boolean): void {
+  private setPaused(pause: boolean, showHelp: boolean = true): void {
     if (!this.sim || this.sim.isFinished) return;
     this.paused = pause;
     this.input.clearTransient();
     if (pause) {
       this.audio.stopFlightLoop();
-      this.screens.showHelpOverlay();
+      if (showHelp) {
+        this.screens.showHelpOverlay();
+      }
     } else {
       this.screens.hideHelpOverlay();
+      this.screens.hideRtbPopup();
       this.audio.startFlightLoop();
     }
   }
@@ -199,6 +207,12 @@ class DeepStrikeApp {
 
       if (!this.paused && !this.sim.isFinished) {
         this.sim.update(dt, this.input, this.settings);
+
+        if (this.sim.getPrimaryObjectivesState().allPrimaryDone && !this.sim.rtbPopupTriggered) {
+          this.sim.rtbPopupTriggered = true;
+          this.setPaused(true, false);
+          this.screens.showRtbPopup();
+        }
       }
 
       this.renderer.render(this.sim.scene, this.sim.camera);

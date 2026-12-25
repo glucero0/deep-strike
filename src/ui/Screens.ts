@@ -35,12 +35,14 @@ export interface LaunchSortieCallbacks {
   onRestartSortie: () => void;
   onAbortToMenu: () => void;
   onSettingsChanged: () => void;
+  onDismissRtb: () => void;
 }
 
 export class ScreenManager {
   private readonly menuEl: HTMLElement;
   private readonly debriefEl: HTMLElement;
   private readonly helpEl: HTMLElement;
+  private readonly rtbPopupEl: HTMLElement;
   private readonly audio: SoundEngine;
   private readonly settings: ControlSettings;
   private readonly callbacks: LaunchSortieCallbacks;
@@ -55,6 +57,7 @@ export class ScreenManager {
     menuEl: HTMLElement,
     debriefEl: HTMLElement,
     helpEl: HTMLElement,
+    rtbPopupEl: HTMLElement,
     audio: SoundEngine,
     settings: ControlSettings,
     callbacks: LaunchSortieCallbacks
@@ -62,6 +65,7 @@ export class ScreenManager {
     this.menuEl = menuEl;
     this.debriefEl = debriefEl;
     this.helpEl = helpEl;
+    this.rtbPopupEl = rtbPopupEl;
     this.audio = audio;
     this.settings = settings;
     this.callbacks = callbacks;
@@ -84,6 +88,7 @@ export class ScreenManager {
     this.menuEl.classList.add('hidden');
     this.debriefEl.classList.add('hidden');
     this.helpEl.classList.add('hidden');
+    this.rtbPopupEl.classList.add('hidden');
   }
 
   public isMenuVisible(): boolean {
@@ -680,6 +685,41 @@ export class ScreenManager {
 
   public isHelpVisible(): boolean {
     return !this.helpEl.classList.contains('hidden');
+  }
+
+  public showRtbPopup(): void {
+    this.hideAllOverlays();
+    this.rtbPopupEl.classList.remove('hidden');
+    this.renderRtbPopup();
+  }
+
+  public hideRtbPopup(): void {
+    this.rtbPopupEl.classList.add('hidden');
+  }
+
+  private renderRtbPopup(): void {
+    this.rtbPopupEl.innerHTML = `
+      <div class="menu-panel help-panel">
+        <div class="panel-header" style="font-size:15px; color:#44eeff;">MISSION ACCOMPLISHED</div>
+        <div style="font-size:13px; color:#dce2e8; margin-top:10px;">
+          All enemy targets have been eliminated!
+          <br/><br/>
+          You are cleared to return to base. Follow waypoint <strong>WP0</strong> to land and complete your sortie.
+        </div>
+        <div class="modal-footer" style="margin-top:20px;">
+          <button id="rtb-dismiss-btn" class="vga-btn active" style="padding:9px 18px;">DISMISS</button>
+        </div>
+      </div>
+    `;
+
+    const dismissBtn = this.rtbPopupEl.querySelector('#rtb-dismiss-btn');
+    if (dismissBtn) {
+      dismissBtn.addEventListener('click', () => {
+        this.audio.playUiClick(false);
+        this.hideRtbPopup();
+        this.callbacks.onDismissRtb();
+      });
+    }
   }
 
   private renderHelpOverlay(): void {
